@@ -1,0 +1,94 @@
+/*
+ * p5stage のデザイントークン (色・線・文字・寸法) と、それを Upptime のテーマ変数へ
+ * 当てる対応。`.upptimerc.yml` の `status-website.themeUrl` から読む。
+ *
+ * `themeUrl` を指すと Upptime の組み込みテーマ (light / dark) は読まれなくなるので、
+ * 明暗の両方をここで持つ。組み方の規則は p5stage-theme.css にある。
+ *
+ * 値の正本は p5stage の apps/web/src/styles/tokens.css (ADR 0064 / 0067 / 0070)。
+ * ここはその写しで、あちらを変えたらここも合わせる。見本帳は https://p5stage.org/design。
+ */
+
+:root {
+  color-scheme: dark;
+
+  /* 暗 (墨)。p5stage の既定 */
+  --bg: #0b0b0c;
+  --fg: #f2f2ee;
+  --muted: #9b9b95;
+  --surface: #161618;
+  --rule: #2e2e30;
+  --accent: #3df5d6;
+  --on-accent: #04110f;
+  --danger: #ff6b5e;
+  --ok: #7ad98a;
+  --warn: #ffcc66;
+
+  --stroke: 1.5px;
+  --stroke-rule: 1px;
+  --cross: 13px;
+  --focus-width: 2px;
+  --focus-offset: 3px;
+  --text-label: 11px;
+  --text-meta: 13px;
+  --text-body: 15px;
+  --unit: 8px;
+  --control: 44px;
+  --control-dense: 32px;
+  --bar-height: 2.75rem;
+
+  --body-font-family:
+    "M PLUS U Variable", system-ui, -apple-system, "Hiragino Sans",
+    "Noto Sans JP", sans-serif;
+  --code-font-family:
+    "M PLUS 1 Code Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* 応答時間のグラフは Upptime が緑の PNG で描く (色を選べない)。UI は墨と白に
+     徹し、色は状態に集める (ADR 0067) ので、無彩色にして背景へ退かせる */
+  --graph-opacity: 0.16;
+  --graph-filter: grayscale(1);
+
+  /* Upptime のテーマ変数 (組み込みテーマと同じ 24 個) */
+  --body-background-color: var(--bg);
+  --body-text-color: var(--fg);
+  --card-background-color: var(--bg);
+  --card-border-color: var(--fg);
+  --nav-background-color: var(--bg);
+  --nav-border-bottom-color: var(--rule);
+  --nav-current-border-bottom-color: var(--accent);
+  --down-border-left-color: var(--danger);
+  --down-background-color: var(--bg);
+  --degraded-border-left-color: var(--warn);
+  --up-border-left-color: var(--fg);
+  --tag-color: var(--fg);
+  --tag-up-background-color: transparent;
+  --tag-down-background-color: transparent;
+  --tag-degraded-background-color: transparent;
+  --change-background-color: var(--surface);
+  --error-button-border-color: var(--accent);
+  --error-button-background-color: var(--accent);
+  --error-button-color: var(--on-accent);
+  --submit-button-border-color: var(--accent);
+  --submit-button-background-color: var(--accent);
+  --submit-button-color: var(--on-accent);
+}
+
+/* 明 (紙)。端末が明るい配色のとき (p5stage の既定「端末に従う」と同じ) */
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+
+    --bg: #f6f6f1;
+    --fg: #0b0b0c;
+    --muted: #5a5a55;
+    --surface: #ebebe5;
+    --rule: #d4d4ce;
+    --accent: #00756a;
+    --on-accent: #ffffff;
+    --danger: #b93226;
+    --ok: #21753a;
+    --warn: #9a4a00;
+
+    --graph-opacity: 0.35;
+  }
+}
