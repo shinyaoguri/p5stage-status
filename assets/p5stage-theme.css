@@ -464,6 +464,22 @@ article .data {
   font-variant-numeric: tabular-nums;
 }
 
+/* 監視対象ごとの履歴のページ (/history/<slug>) は同じ値を dl で出す */
+main > section > dl dt {
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: var(--text-label);
+  font-weight: 600;
+}
+
+main > section > dl dd {
+  margin: 0;
+  color: var(--fg);
+  font-family: var(--code-font-family);
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+}
+
 /* 障害の記録 (発生中・過去)。題の下の日時と件数は補う文字。
    記録への行き先はリンクなので主色 */
 article.link > .f > div > div {
