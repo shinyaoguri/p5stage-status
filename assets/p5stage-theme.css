@@ -162,6 +162,36 @@ main > header .lead {
   font-size: var(--text-body);
 }
 
+/* 監視時刻が確認できるまで、Upptime の正常の帯とサービスの状態を示す印・札は出さない。
+   障害の記録と過去の集計値、履歴へのリンクは残す。 */
+main > header:not([data-monitor="fresh"]) ~ article.up,
+main > header:not([data-monitor="fresh"]) ~ .live-status article h4::before,
+main > header:not([data-monitor="fresh"]) ~ .live-status article h4::after {
+  display: none;
+}
+
+.monitor {
+  margin-top: calc(var(--unit) * 2);
+  color: var(--muted);
+  font-size: var(--text-meta);
+}
+
+.monitor time {
+  margin-left: var(--unit);
+  color: var(--fg);
+  font-family: var(--code-font-family);
+  white-space: nowrap;
+}
+
+.monitor strong {
+  display: block;
+  margin-top: var(--unit);
+  padding-left: calc(var(--unit) * 1.5);
+  border-left: var(--stroke) solid var(--warn);
+  color: var(--warn);
+  font-size: var(--text-body);
+}
+
 /* ---- 節の頭: 上に構造の線 (1.5px の `--fg`)、見出しは 1.25rem (見本帳と同じ) ---- */
 
 main > .f,
