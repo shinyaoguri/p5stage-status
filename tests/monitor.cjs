@@ -125,3 +125,15 @@ test("Upptime が初期描画で見出しを作り直しても API を二重に�
   assert.equal(calls, 1);
   assert.equal(await page.locator("main > article.up").isVisible(), true);
 });
+
+test("公開 HTML とクライアントの両方がスクリプトを読んでも監視は一つだけ", async (t) => {
+  let calls = 0;
+  const page = await openPage(t, () => {
+    calls++;
+    return success(start);
+  });
+  await page.locator("time").waitFor();
+  await page.addScriptTag({ url: "/monitor.js" });
+  assert.equal(await page.getByRole("status").count(), 1);
+  assert.equal(calls, 1);
+});
