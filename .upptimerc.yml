@@ -25,7 +25,7 @@ status-website:
   cname: status.p5stage.org
   name: p5stage status
   introTitle: "**p5stage** の稼働状況"
-  introMessage: p5stage の本体・実行環境・依存するサービスを 5 分ごとに外から確かめています。障害は [Issue](https://github.com/shinyaoguri/p5stage-status/issues) に記録されます。
+  introMessage: p5stage の本体・実行環境・依存するサービスを外から監視しています。障害は [Issue](https://github.com/shinyaoguri/p5stage-status/issues) に記録されます。
   # 見た目は p5stage のデザインシステム (p5stage の ADR 0064 / 0067 / 0080) に揃える。
   # assets/ の中身はサイトの根にそのまま置かれる
   # - トークン (色・線・文字) は themeUrl。組み込みテーマの代わりに読まれる
@@ -43,6 +43,9 @@ status-website:
       href: https://status.p5stage.org/fonts/m-plus-1-code.css
     - rel: stylesheet
       href: https://status.p5stage.org/p5stage-theme.css
+  scripts:
+    - src: https://status.p5stage.org/monitor.js
+      async: true
   logoUrl: https://status.p5stage.org/logo-mark.svg
   faviconSvg: https://status.p5stage.org/logo-mark.svg
   favicon: https://status.p5stage.org/logo-mark.svg

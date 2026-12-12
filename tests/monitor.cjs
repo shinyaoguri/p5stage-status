@@ -1,0 +1,127 @@
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const { chromium } = require("playwright");
+
+let browser;
+before(async () => {
+  browser = await chromium.launch();
+});
+after(async () => {
+  await browser?.close();
+});
+
+const start = Date.parse("2026-12-12T23:55:00Z");
+const minute = 60_000;
+const home = `
+  <header><h1>稼働状況</h1><p class="lead">監視の説明</p></header>
+  <article class="up">すべて正常に稼働しています</article>
+  <section><article class="down-active">障害記録</article></section>
+  <section class="live-status"><article class="up"><h4>p5stage</h4></article></section>`;
+
+async function openPage(t, response) {
+  const page = await browser.newPage({ viewport: { width: 375, height: 800 }, timezoneId: "UTC" });
+  t.after(() => page.close());
+  page.setDefaultTimeout(2000);
+  await page.clock.install({ time: start - 1000 });
+  await page.clock.pauseAt(start);
+  await page.route("https://status.p5stage.org/", (route) =>
+    route.fulfill({
+      contentType: "text/html; charset=utf-8",
+      body: `<link rel="stylesheet" href="/p5stage-theme.css">
+      <main>${home}</main><script src="/monitor.js"></script>`,
+    }),
+  );
+  await page.route("**/actions/workflows/uptime.yml/runs?**", (route) => {
+    const url = new URL(route.request().url());
+    assert.equal(url.searchParams.get("status"), "success");
+    assert.equal(url.searchParams.get("branch"), "master");
+    return route.fulfill(response());
+  });
+  await page.route("**/p5stage-theme.css", (route) =>
+    route.fulfill({ path: "assets/p5stage-theme.css" }),
+  );
+  await page.route("**/monitor.js", (route) => route.fulfill({ path: "assets/monitor.js" }));
+  await page.goto("https://status.p5stage.org/");
+  return page;
+}
+
+function success(at) {
+  return {
+    json: { workflow_runs: [{ conclusion: "success", updated_at: new Date(at).toISOString() }] },
+  };
+}
+
+async function checkUnknown(page) {
+  await page.getByText(/現在の稼働状況は不明/).waitFor();
+  assert.equal(await page.locator("main > article.up").isVisible(), false);
+  assert.equal(
+    await page.locator("h4").evaluate((el) => getComputedStyle(el, "::before").display),
+    "none",
+  );
+  assert.equal(await page.getByText("障害記録").isVisible(), true);
+}
+
+test("日本時間で表示し、開いたまま 15 分ちょうどで正常の帯と印を隠す", async (t) => {
+  const page = await openPage(t, () => success(start));
+  await page.getByText("2026/12/13 08:55 JST").waitFor();
+  await page.clock.fastForward(15 * minute - 1);
+  assert.equal(await page.locator("main > article.up").isVisible(), true);
+  await page.clock.fastForward(1);
+  await checkUnknown(page);
+  assert.equal(await page.locator("time").isVisible(), true);
+});
+
+test("古い結果の後に監視が復旧したら、古い画面を正常にせずページを読み直す", async (t) => {
+  let result = success(start - 15 * minute);
+  const page = await openPage(t, () => result);
+  await checkUnknown(page);
+  result = success(start + 4 * minute);
+  const reload = page.waitForEvent("load");
+  await page.clock.fastForward(5 * minute);
+  await reload;
+  await page.getByText("2026/12/13 08:59 JST").waitFor();
+  assert.equal(await page.locator("main > article.up").isVisible(), true);
+});
+
+test("取得失敗・空の履歴・未来の時刻でも正常扱いしない", async (t) => {
+  for (const response of [
+    { status: 403 },
+    { json: { workflow_runs: [] } },
+    success(start + minute),
+  ]) {
+    const page = await openPage(t, () => response);
+    await checkUnknown(page);
+    assert.equal(await page.locator("time").count(), 0);
+  }
+});
+
+test("履歴からトップへ戻っても表示は 1 つで再判定される", async (t) => {
+  let result = success(start);
+  const page = await openPage(t, () => result);
+  await page.locator("time").waitFor();
+  await page.locator("main").evaluate((el) => {
+    el.innerHTML = "<h1>履歴</h1>";
+  });
+  result = { status: 500 };
+  await page.locator("main").evaluate((el, html) => {
+    el.innerHTML = html;
+  }, home);
+  await checkUnknown(page);
+  assert.equal(await page.getByRole("status").count(), 1);
+});
+
+test("Upptime が初期描画で見出しを作り直しても API を二重に呼ばない", async (t) => {
+  let calls = 0;
+  const page = await openPage(t, () => {
+    calls++;
+    return success(start);
+  });
+  await page.locator("time").waitFor();
+  await page.locator("main").evaluate((el, html) => {
+    el.querySelector("header").removeAttribute("data-monitor");
+    el.innerHTML = html;
+  }, home);
+  await page.locator("time").waitFor();
+  assert.equal(calls, 1);
+  assert.equal(await page.locator("main > article.up").isVisible(), true);
+});
