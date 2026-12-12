@@ -1,6 +1,10 @@
 // Upptime の history は監視のたびに書き換わるとは限らない。
 // 既定ブランチで成功した Uptime CI の更新時刻を完了時刻の目安にする。
 (() => {
+  // 生成 HTML と Sapper の両方が同じスクリプトを実行することがある。
+  if (window.p5stageMonitorStarted) return;
+  window.p5stageMonitorStarted = true;
+
   const runs =
     "https://api.github.com/repos/shinyaoguri/p5stage-status/actions/workflows/uptime.yml/runs?branch=master&status=success&per_page=1";
   const expiry = 15 * 60_000;
