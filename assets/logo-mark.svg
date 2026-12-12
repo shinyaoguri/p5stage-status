@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- p5stage のロゴマークの写し。形と色の正本は p5stage の
+       apps/web/src/components/LogoMark.astro と public/favicon.svg (ADR 0080)。
+       タイルは主色で、明るい配色では明の主色に替える (tokens.css と同じ値) -->
+  <style>
+    .tile { fill: #3df5d6; }
+    @media (prefers-color-scheme: light) {
+      .tile { fill: #00756a; }
+    }
+  </style>
+  <rect class="tile" width="32" height="32" />
+  <path d="M5 5h22v22H11V32H5z" fill="#0b0b0c" />
+  <circle cx="16" cy="16" r="6" fill="#f6f6f1" />
+</svg>

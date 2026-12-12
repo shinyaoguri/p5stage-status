@@ -1,0 +1,548 @@
+/*
+ * ステータスページを p5stage (https://p5stage.org) のデザインシステムに揃えるテーマ。
+ *
+ * `.upptimerc.yml` の `status-website.links` から読む。トークンは p5stage-tokens.css
+ * (`themeUrl`) にある。`themeUrl` は Upptime の global.css より前に読まれ、同じ強さの
+ * 規則が global.css に負けるので、規則はこちらに分けて global.css の後で読ませる。
+ *
+ * p5stage の見本帳は https://p5stage.org/design。
+ * 守っている約束:
+ *
+ * - 白黒の高コントラスト。角は 0。影・発光・グラデーションは使わない
+ * - 線は 2 種類だけ。構造 (ヘッダーの下を除く区画の枠・節の頭) は `--fg` の 1.5px、
+ *   区画の中の区切りは `--rule` の 1px
+ * - 面 (カード) の背景色で区切らない。区切りは線と、要所の四隅の十字
+ * - 主色 (ティール) は操作・リンク・選択中だけ。状態の色は `--ok` / `--warn` / `--danger`
+ * - 危険は文字と線の色で示し、塗らない
+ * - メタ情報は「短い漢字のラベル (11px `--muted`) + 等幅の値 (13px `--fg`)」
+ * - 絵文字のアイコンを置かない
+ */
+
+/* ---- 全体 ---- */
+
+body {
+  font-family: var(--body-font-family);
+  font-size: var(--text-body) !important;
+  line-height: 1.7;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-weight: 700;
+}
+
+/* 過去の障害の日付の見出し。等幅の値として小さく出す */
+h3 {
+  margin: calc(var(--unit) * 3) 0 var(--unit);
+  opacity: 1;
+  color: var(--muted);
+  font-family: var(--code-font-family);
+  font-size: var(--text-meta);
+  font-weight: 500;
+}
+
+/* 本文中のリンクは主色 */
+main a {
+  color: var(--accent);
+  text-underline-offset: 0.2em;
+}
+
+a:focus-visible,
+label:focus-visible {
+  outline: var(--focus-width) solid var(--accent);
+  outline-offset: var(--focus-offset);
+}
+
+code {
+  font-family: var(--code-font-family);
+}
+
+/* ---- ヘッダー: p5stage の SiteHeader と同じ 1 段の帯 ---- */
+
+nav {
+  position: sticky;
+  z-index: 10;
+  top: 0;
+  margin-bottom: calc(var(--unit) * 6) !important;
+  padding: 0 !important;
+  border-bottom-width: var(--stroke-rule) !important;
+  font-weight: 600 !important;
+}
+
+/* 本文 (main.container) と左右の端を揃える */
+nav .container {
+  max-width: 800px;
+  height: var(--bar-height);
+  margin: 0 auto;
+  padding: 0 2rem;
+}
+
+/* ロゴは印 20px + 名前 800・17px・字間 -0.01em (ADR 0080 決定 5) */
+nav .logo {
+  gap: var(--unit);
+  margin-right: 1.5rem !important;
+  padding: 0 !important;
+  color: var(--fg);
+  font-size: 1.0625rem;
+  font-weight: 800 !important;
+  letter-spacing: -0.01em;
+}
+
+nav .logo img {
+  width: 20px;
+  height: 20px !important;
+  margin-right: 0 !important;
+  border-radius: 0 !important;
+}
+
+/* 狭い幅では名前を伏せて印だけにし、ナビを 1 段に収める */
+@media (width < 30rem) {
+  nav .logo div {
+    display: none;
+  }
+}
+
+nav ul {
+  gap: 1.25rem;
+  height: 100%;
+}
+
+nav ul li {
+  height: 100%;
+}
+
+nav ul a {
+  display: flex !important;
+  position: relative;
+  align-items: center;
+  height: 100%;
+  padding: 0 !important;
+  color: var(--muted);
+}
+
+nav ul a:hover,
+nav ul a[aria-current] {
+  color: var(--fg);
+}
+
+/* 現在地は下に主色の 2px (ADR 0064 決定 3 の「選択中」) */
+nav ul a[aria-current] {
+  border-bottom: 0 !important;
+}
+
+nav ul a[aria-current]::after {
+  position: absolute;
+  right: 0;
+  bottom: calc(var(--stroke-rule) * -1);
+  left: 0;
+  height: 2px;
+  background: var(--accent);
+  content: "";
+}
+
+/* ---- 見出しと導入: p5stage のトップのヒーローと同じ組み ---- */
+
+main > header {
+  margin-bottom: calc(var(--unit) * 5) !important;
+}
+
+main > header h1 {
+  margin-bottom: calc(var(--unit) * 2);
+  font-size: clamp(2.25rem, 4.2vw, 3.25rem);
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 1.12;
+}
+
+main > header .lead {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-body);
+}
+
+/* ---- 節の頭: 上に構造の線 (1.5px の `--fg`)、見出しは 1.25rem (見本帳と同じ) ---- */
+
+main > .f,
+main > section > h2 {
+  margin-top: calc(var(--unit) * 6);
+  padding-top: calc(var(--unit) * 2);
+  border-top: var(--stroke) solid var(--fg);
+}
+
+main > .f {
+  margin-bottom: calc(var(--unit) * 2);
+}
+
+main h2 {
+  margin: 0;
+  font-size: 1.25rem;
+  line-height: 1.4;
+}
+
+main > section > h2 {
+  margin-bottom: calc(var(--unit) * 2);
+}
+
+/* 期間の切り替え (24h / 7d / ...)。p5stage のチップ (styles/chip.css) と同じ形で、
+   選んでいるものを主色で塗る */
+form.r {
+  gap: var(--unit);
+}
+
+form.r label {
+  display: inline-flex;
+  box-sizing: border-box;
+  min-height: var(--control-dense);
+  margin: 0 !important;
+  padding: 0 calc(var(--unit) * 1.5);
+  align-items: center;
+  border: var(--stroke-rule) solid var(--rule);
+  color: var(--fg);
+  font-family: var(--code-font-family);
+  font-size: var(--text-meta);
+  font-weight: 500 !important;
+  cursor: pointer;
+}
+
+form.r label:hover {
+  border-color: var(--fg);
+}
+
+form.r input:checked + label {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* ---- 区画の枠 ----
+   カード (区画) は `--fg` の 1.5px の枠で囲む。背景色では区切らない。
+   状態は枠の色で示す (障害は `--danger`、低下は `--warn`)。p5stage の一覧で、
+   ライブ中のタイルだけを琥珀の枠で囲むのと同じ考え方 */
+
+article {
+  border: var(--stroke) solid var(--fg) !important;
+  border-radius: 0 !important;
+  padding: calc(var(--unit) * 2) calc(var(--unit) * 2.5);
+  background: var(--bg) !important;
+}
+
+article + article {
+  margin-top: calc(var(--unit) * 2) !important;
+}
+
+article.down {
+  border-color: var(--danger) !important;
+}
+
+article.degraded {
+  border-color: var(--warn) !important;
+}
+
+/* 「すべて正常に稼働しています」の帯。ページの要所なので四隅に十字を打つ
+   (枠のある箱では十字の中心を線の中心に置く — ADR 0064 追記「枠と十字の描き方」)。
+   Upptime は文言の前に絵文字 (✅) を書き込むので、それを伏せて四角い印に置き換える */
+main > article.up {
+  padding: calc(var(--unit) * 2.5) calc(var(--unit) * 3)
+    calc(var(--unit) * 2.5) calc(var(--unit) * 5);
+  font-size: 1.0625rem;
+  font-weight: 700;
+}
+
+main > article.up::first-letter {
+  font-size: 0;
+}
+
+main > article.up::before {
+  position: absolute;
+  top: 50%;
+  left: calc(var(--unit) * 3);
+  width: 10px;
+  height: 10px;
+  margin-top: -5px;
+  background: var(--ok);
+  content: "";
+}
+
+main > article.up::after {
+  --c: linear-gradient(var(--fg), var(--fg));
+  --half: calc(var(--cross) / 2 - var(--stroke) / 2);
+  position: absolute;
+  inset: calc(var(--cross) / -2 - var(--stroke) / 2);
+  background:
+    var(--c) left 0 top var(--half) / var(--cross) var(--stroke),
+    var(--c) right 0 top var(--half) / var(--cross) var(--stroke),
+    var(--c) left 0 bottom var(--half) / var(--cross) var(--stroke),
+    var(--c) right 0 bottom var(--half) / var(--cross) var(--stroke),
+    var(--c) left var(--half) top 0 / var(--stroke) var(--cross),
+    var(--c) right var(--half) top 0 / var(--stroke) var(--cross),
+    var(--c) left var(--half) bottom 0 / var(--stroke) var(--cross),
+    var(--c) right var(--half) bottom 0 / var(--stroke) var(--cross);
+  background-repeat: no-repeat;
+  content: "";
+  pointer-events: none;
+}
+
+/* ---- 現在の状況: 1 つの枠を罫で割ったグリッド ----
+   サービスを四角で積まず、外枠 (`--fg` の 1.5px) の中を区切りの罫 (`--rule` の 1px) で
+   割る。p5stage のトップの「できること」の帯と同じ組み方。十字は外枠の四隅と、4 つの
+   マスが接する交点だけに打つ (ADR 0064 追記「一覧の当て方」— T 字の所には打たない)。
+   マスの間の罫は、グリッドの隙間 1px から地の `--rule` を覗かせて引く */
+
+section.live-status {
+  display: grid;
+  position: relative;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--stroke-rule);
+  border: var(--stroke) solid var(--fg);
+  background: var(--rule);
+}
+
+section.live-status::after {
+  --c: linear-gradient(var(--fg), var(--fg));
+  --half: calc(var(--cross) / 2 - var(--stroke) / 2);
+  position: absolute;
+  z-index: 2;
+  inset: calc(var(--cross) / -2 - var(--stroke) / 2);
+  background:
+    var(--c) left 0 top var(--half) / var(--cross) var(--stroke),
+    var(--c) right 0 top var(--half) / var(--cross) var(--stroke),
+    var(--c) left 0 bottom var(--half) / var(--cross) var(--stroke),
+    var(--c) right 0 bottom var(--half) / var(--cross) var(--stroke),
+    var(--c) left var(--half) top 0 / var(--stroke) var(--cross),
+    var(--c) right var(--half) top 0 / var(--stroke) var(--cross),
+    var(--c) left var(--half) bottom 0 / var(--stroke) var(--cross),
+    var(--c) right var(--half) bottom 0 / var(--stroke) var(--cross);
+  background-repeat: no-repeat;
+  content: "";
+  pointer-events: none;
+}
+
+section.live-status > article {
+  margin: 0 !important;
+  border: 0 !important;
+  padding: calc(var(--unit) * 2) calc(var(--unit) * 2.5);
+}
+
+/* 数が奇数のとき、最後の 1 つは行を占める (空いたマスに罫の色を見せない) */
+section.live-status > article:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+/* 交点の十字。左の列のマスの右下に打つ。最後の行 (と、奇数のとき最後の行を占める
+   マスの上の T 字) には打たない */
+section.live-status > article:nth-child(odd):not(:nth-last-child(-n + 3)) {
+  z-index: 1;
+}
+
+section.live-status > article:nth-child(odd):not(:nth-last-child(-n + 3))::after {
+  --c: linear-gradient(var(--fg), var(--fg));
+  position: absolute;
+  right: calc((var(--cross) + var(--stroke-rule)) / -2);
+  bottom: calc((var(--cross) + var(--stroke-rule)) / -2);
+  width: var(--cross);
+  height: var(--cross);
+  background:
+    var(--c) center / var(--cross) var(--stroke),
+    var(--c) center / var(--stroke) var(--cross);
+  background-repeat: no-repeat;
+  content: "";
+  pointer-events: none;
+}
+
+/* 狭い幅では 1 列。交点が無くなるので十字は外枠の四隅だけ */
+@media (width < 40rem) {
+  section.live-status {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  section.live-status > article::after {
+    display: none;
+  }
+}
+
+/* マスの状態は、名前の前の四角い印の色で示す (正常 `--ok`・低下 `--warn`・障害
+   `--danger`)。サービスの favicon は灰色の汎用の印が多く意味を持たないので伏せる */
+section.live-status > article .icon {
+  display: none;
+}
+
+section.live-status > article h4::before {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: var(--unit);
+  background: var(--ok);
+  vertical-align: 0.1em;
+  content: "";
+}
+
+section.live-status > article.degraded h4::before {
+  background: var(--warn);
+}
+
+section.live-status > article.down h4::before {
+  background: var(--danger);
+}
+
+/* 障害の記録 (発生中・過去) は、続けて並ぶ枠の線を重ねて 1 つの表にする */
+main > section > article + article {
+  margin-top: calc(var(--stroke) * -1) !important;
+}
+
+/* 一覧のカードはグラフを自分の背景に敷くので、Upptime の `article .graph`
+   (子の img 向け) が効かない。疑似要素へ移してグラフの変数を当てる */
+article.graph {
+  isolation: isolate;
+  background-image: none !important;
+}
+
+article.graph::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: var(--background) center right / contain no-repeat;
+  opacity: var(--graph-opacity);
+  filter: var(--graph-filter);
+  content: "";
+}
+
+article h4 {
+  margin-bottom: calc(var(--unit) * 0.5);
+  font-size: var(--text-body);
+}
+
+article h4 a {
+  color: var(--fg) !important;
+  text-decoration: none;
+}
+
+article h4 a:hover {
+  color: var(--accent) !important;
+}
+
+/* サービスの印 (duckduckgo の favicon)。角を落とさない */
+article h4 .icon {
+  border-radius: 0;
+}
+
+/* 障害・低下のカードには、色だけに頼らないよう札を出す。危険は塗らず、
+   文字と線の色で示す (ADR 0064 決定 3)。形はチップの小 (`chip-small`) */
+.live-status article.down h4::after,
+.live-status article.degraded h4::after {
+  display: inline-block;
+  margin-left: var(--unit);
+  padding: 0 var(--unit);
+  border: var(--stroke-rule) solid currentColor;
+  color: var(--danger);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.6;
+  vertical-align: 0.1em;
+  content: "障害";
+}
+
+.live-status article.degraded h4::after {
+  color: var(--warn);
+  content: "低下";
+}
+
+/* 稼働率・応答時間。短い漢字のラベル (11px `--muted`) + 等幅の値 (13px `--fg`) */
+.live-status article > div {
+  color: var(--muted);
+  font-size: var(--text-label);
+  font-weight: 600;
+}
+
+article .data {
+  padding: 0 !important;
+  color: var(--fg);
+  font-family: var(--code-font-family);
+  font-size: var(--text-meta);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 障害の記録 (発生中・過去)。題の下の日時と件数は補う文字。
+   記録への行き先はリンクなので主色 */
+article.link > .f > div > div {
+  color: var(--muted);
+  font-size: var(--text-meta);
+}
+
+article.link .f.r a {
+  font-size: 0.875rem;
+  text-decoration: none;
+}
+
+article.link .f.r a:hover {
+  text-decoration: underline;
+}
+
+/* 状態の札 (発生中 / 解決済み)。チップの小と同じ形。発生中は危険の色の文字と線、
+   済んだものは墨の線 (ADR 0064 決定 3 の「過ぎた状態は墨の枠」) */
+.tag {
+  margin-top: 0 !important;
+  padding: 0 var(--unit) !important;
+  border: var(--stroke-rule) solid var(--fg);
+  border-radius: 0 !important;
+  font-size: 0.75rem !important;
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+.tag.open,
+.tag.down {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.tag.degraded {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+/* ボタンは p5stage の `.button-primary` (styles/button.css) と同じ */
+a.error-button,
+.submit-button {
+  display: inline-flex;
+  box-sizing: border-box;
+  min-height: var(--control);
+  padding: 0 calc(var(--unit) * 2);
+  align-items: center;
+  border-width: var(--stroke) !important;
+  border-radius: 0 !important;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+/* ---- フッター: p5stage と同じく細い罫の下に小さく、左揃え ---- */
+
+/* 罫は本文の幅に収める (main.container の左右 2rem を除いた幅) */
+footer {
+  width: calc(100% - 4rem);
+  max-width: calc(800px - 4rem);
+  margin: calc(var(--unit) * 8) auto 0 !important;
+  padding: calc(var(--unit) * 3) 0 0;
+  border-top: var(--stroke-rule) solid var(--rule);
+  color: var(--muted);
+  font-size: 0.75rem;
+  text-align: left !important;
+  opacity: 1 !important;
+}
+
+footer p {
+  margin: 0;
+}
+
+footer a {
+  color: inherit;
+  text-decoration: none;
+}
+
+footer a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
