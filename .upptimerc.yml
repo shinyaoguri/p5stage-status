@@ -23,14 +23,92 @@ sites:
 
 status-website:
   cname: status.p5stage.org
-  logoUrl: https://raw.githubusercontent.com/upptime/upptime.js.org/master/static/img/icon.svg
   name: p5stage status
   introTitle: "**p5stage** の稼働状況"
   introMessage: p5stage の本体・実行環境・依存するサービスを 5 分ごとに外から確かめています。障害は [Issue](https://github.com/shinyaoguri/p5stage-status/issues) に記録されます。
+  # 見た目は p5stage のデザインシステム (p5stage の ADR 0064 / 0067 / 0080) に揃える。
+  # assets/ の中身はサイトの根にそのまま置かれる
+  # - トークン (色・線・文字) は themeUrl。組み込みテーマの代わりに読まれる
+  # - 組み方の規則は links。themeUrl は Upptime の global.css より前に読まれるので、
+  #   規則は global.css の後に来る links で読ませる
+  # - 書体は p5stage と同じ M PLUS U / M PLUS 1 Code (scripts/vendor-fonts.sh で写す)
+  # - URL はオリジンから書く。根からの相対 (/p5stage-tokens.css) にすると、サイトを書き出すときの
+  #   クロールがそれを辿って 404 のページ (p5stage-tokens.css/index.html というディレクトリ) を作り、
+  #   後から assets/ を同じ名前へ写すところで失敗する
+  themeUrl: https://status.p5stage.org/p5stage-tokens.css
+  links:
+    - rel: stylesheet
+      href: https://status.p5stage.org/fonts/m-plus-u.css
+    - rel: stylesheet
+      href: https://status.p5stage.org/fonts/m-plus-1-code.css
+    - rel: stylesheet
+      href: https://status.p5stage.org/p5stage-theme.css
+  logoUrl: https://status.p5stage.org/logo-mark.svg
+  faviconSvg: https://status.p5stage.org/logo-mark.svg
+  favicon: https://status.p5stage.org/logo-mark.svg
   navbar:
-    - title: Status
+    - title: 稼働状況
       href: /
     - title: p5stage
       href: https://p5stage.org/
     - title: GitHub
       href: https://github.com/$OWNER/$REPO
+
+# ステータスページの文言 (既定は Upptime の i18n.yml とマージされる)。locale は日付の書式と html の lang に効く
+i18n:
+  locale: ja-JP
+  activeIncidents: 発生中の障害
+  allSystemsOperational: すべて正常に稼働しています
+  incidentReport: "記録 #$NUMBER →"
+  activeIncidentSummary: "$DATE に発生 · 投稿 $POSTS 件"
+  incidentTitle: "障害 #$NUMBER の詳細"
+  incidentDetails: 障害の詳細
+  incidentFixed: 解決済み
+  incidentOngoing: 発生中
+  incidentOpenedAt: 発生
+  incidentClosedAt: 解決
+  incidentViewOnGitHub: GitHub で見る・通知を受け取る
+  incidentCommentSummary: "$DATE · $AUTHOR"
+  incidentBack: "← 障害の一覧へ"
+  pastIncidents: 過去の障害
+  pastIncidentsResolved: "$MINUTES 分で解決 · 投稿 $POSTS 件"
+  liveStatus: 現在の状況
+  overallUptime: "稼働率 $UPTIME"
+  overallUptimeTitle: 稼働率
+  averageResponseTime: "平均応答 $TIMEms"
+  averageResponseTimeTitle: 平均応答
+  sevelDayResponseTime: 7 日間の応答時間
+  responseTimeMs: 応答時間 (ms)
+  up: 正常
+  down: 障害
+  degraded: 低下
+  ms: ms
+  loading: 読み込み中
+  navGitHub: GitHub
+  footer: "[p5stage](https://p5stage.org/) の稼働状況 · [ソースコード]($REPO) · [Upptime](https://upptime.js.org) で動いています"
+  rateLimitExceededTitle: 問い合わせの上限に達しました
+  rateLimitExceededIntro: このページは GitHub の API から状況を読んでいます。1 時間あたりの問い合わせの上限に達したので、しばらく待つか、GitHub の個人用アクセストークンを設定してください。
+  rateLimitExceededWhatDoesErrorMean: これはどういうことですか
+  rateLimitExceededErrorMeaning: GitHub は、IP アドレスごとに 1 時間あたり 60 回まで API に問い合わせられます。その回数を使い切りました。
+  rateLimitExceededErrorHowCanFix: どうすれば見られますか
+  rateLimitExceededErrorFix: 1 時間待つと上限が戻ります。GitHub の個人用アクセストークンを設定すると、1 時間あたり 5,000 回まで問い合わせられます。
+  rateLimitExceededGeneratePAT: 個人用アクセストークンの作り方
+  rateLimitExceededHasSet: 個人用アクセストークンを設定しています。
+  rateLimitExceededRemoveToken: トークンを外す
+  rateLimitExceededGitHubPAT: GitHub の個人用アクセストークン
+  rateLimitExceededCopyPastePAT: トークンを貼り付けてください
+  rateLimitExceededSaveToken: トークンを保存する
+  errorTitle: エラーが起きました
+  errorIntro: 最新の状況を読み込めませんでした。
+  errorText: 少し待ってから、もう一度お試しください。
+  errorHome: トップへ戻る
+  pastScheduledMaintenance: 過去の計画メンテナンス
+  scheduledMaintenance: 計画メンテナンス
+  scheduledMaintenanceSummaryStarted: "$DATE から $DURATION 分間"
+  scheduledMaintenanceSummaryStarts: "$DATE から $DURATION 分間の予定"
+  startedAt: 開始
+  startsAt: 開始予定
+  duration: 長さ
+  durationMin: "$DURATION 分"
+  incidentCompleted: 完了
+  incidentScheduled: 予定
