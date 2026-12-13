@@ -75,11 +75,11 @@ test("古い結果の後に監視が復旧したら、古い画面を正常に�
   let result = success(start - 15 * minute);
   const page = await openPage(t, () => result);
   await checkUnknown(page);
-  result = success(start + 4 * minute);
+  result = success(start + 2 * minute);
   const reload = page.waitForEvent("load");
-  await page.clock.fastForward(5 * minute);
+  await page.clock.fastForward(3 * minute);
   await reload;
-  await page.getByText("2026/12/13 08:59 JST").waitFor();
+  await page.getByText("2026/12/13 08:57 JST").waitFor();
   assert.equal(await page.locator("main > article.up").isVisible(), true);
 });
 
@@ -136,4 +136,41 @@ test("公開 HTML とクライアントの両方がスクリプトを読んで�
   await page.addScriptTag({ url: "/monitor.js" });
   assert.equal(await page.getByRole("status").count(), 1);
   assert.equal(calls, 1);
+});
+
+test("正常のままなら 3 分後にページを読み直さず最終確認だけを更新する", async (t) => {
+  let result = success(start);
+  const page = await openPage(t, () => result);
+  await page.route("**/issues?**", (route) => route.fulfill({ json: [] }));
+  await page.locator("time").waitFor();
+  await page.evaluate(() => {
+    window.initialPage = true;
+  });
+  result = success(start + 3 * minute);
+  await page.clock.fastForward(3 * minute);
+  await page.getByText("2026/12/13 08:58 JST").waitFor();
+  assert.equal(await page.evaluate(() => window.initialPage), true);
+  assert.equal(await page.locator("main > article.up").isVisible(), true);
+});
+
+test("新しい監視で障害の記録が増えたら、古い正常表示を読み直す", async (t) => {
+  let result = success(start);
+  const page = await openPage(t, () => result);
+  await page.route("**/issues?**", (route) => route.fulfill({ json: [{ number: 100 }] }));
+  await page.locator("time").waitFor();
+  result = success(start + 3 * minute);
+  const reload = page.waitForEvent("load");
+  await page.clock.fastForward(3 * minute);
+  await reload;
+  await page.getByText("2026/12/13 08:58 JST").waitFor();
+});
+
+test("障害一覧が取得できないときに最新の時刻だけで正常としない", async (t) => {
+  let result = success(start);
+  const page = await openPage(t, () => result);
+  await page.route("**/issues?**", (route) => route.fulfill({ status: 503 }));
+  await page.locator("time").waitFor();
+  result = success(start + 3 * minute);
+  await page.clock.fastForward(3 * minute);
+  await checkUnknown(page);
 });
