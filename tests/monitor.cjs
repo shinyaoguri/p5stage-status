@@ -1,324 +1,177 @@
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
 const { chromium } = require("playwright");
-
 let browser;
 before(async () => {
   browser = await chromium.launch();
 });
-after(async () => {
-  await browser?.close();
-});
+after(async () => browser?.close());
 
-const start = Date.parse("2026-12-12T23:55:00Z");
-const minute = 60_000;
-const home = `
-  <header><h1>稼働状況</h1><p class="lead">監視の説明</p></header>
-  <article class="up">すべて正常に稼働しています</article>
-  <section><article class="down-active">障害記録</article></section>
-  <section class="live-status"><article class="up"><h4>p5stage</h4></article></section>`;
-
-async function openPage(t, response, setup) {
-  const context = await browser.newContext({
-    viewport: { width: 375, height: 800 },
-    timezoneId: "UTC",
-  });
-  const page = await context.newPage();
-  t.after(() => context.close());
-  page.setDefaultTimeout(2000);
-  await page.clock.install({ time: start - 1000 });
-  await page.clock.pauseAt(start);
-  await context.route("https://status.p5stage.org/", (route) =>
-    route.fulfill({
-      contentType: "text/html; charset=utf-8",
-      body: `<link rel="stylesheet" href="/p5stage-theme.css">
-      <main>${home}</main><script src="/monitor.js"></script>`,
-    }),
-  );
-  await context.route("**/actions/workflows/browser.yml/runs?**", (route) =>
-    route.fulfill({ status: 404 }),
-  );
-  await context.route("**/actions/workflows/uptime.yml/runs?**", (route) => {
-    const url = new URL(route.request().url());
-    assert.equal(url.searchParams.get("status"), "success");
-    assert.equal(url.searchParams.get("branch"), "master");
-    return route.fulfill(response());
-  });
-  await context.route("**/p5stage-theme.css", (route) =>
-    route.fulfill({ path: "assets/p5stage-theme.css" }),
-  );
-  await context.route("**/monitor.js", (route) => route.fulfill({ path: "assets/monitor.js" }));
-  if (setup) await setup(page);
-  await page.goto("https://status.p5stage.org/");
-  return page;
-}
-
-function success(at) {
+const site = "https://status.p5stage.org";
+const raw = "https://raw.githubusercontent.com/shinyaoguri/p5stage-status/";
+const minute = 60_000,
+  now = Date.parse("2026-12-12T23:55:00Z");
+const iso = (stamp) => new Date(stamp).toISOString();
+const issue = {
+  number: 42,
+  kind: "status",
+  state: "open",
+  title: "画像の障害",
+  sites: ["assets"],
+  created_at: iso(now),
+  body: "接続を確認中",
+  comments: [{ body: "確認しました", author: "bot", created_at: iso(now) }],
+};
+const summary = JSON.parse(readFileSync("history/summary.json", "utf8"));
+function sample(at = now, issues = []) {
   return {
-    json: { workflow_runs: [{ conclusion: "success", updated_at: new Date(at).toISOString() }] },
+    checkedAt: iso(at),
+    sites: summary.map((row) => ({ ...row, status: "up", responseTime: 123 })),
+    issues,
   };
 }
-
-async function checkUnknown(page) {
+async function load(t, data = sample(), path = "/") {
+  const page = await browser.newPage({ viewport: { width: 375, height: 812 }, timezoneId: "UTC" });
+  page.setDefaultTimeout(3000);
+  const mock = { data, requests: [], unexpected: [], errors: [] };
+  t.after(async () => {
+    await page.close();
+    assert.deepEqual(mock.unexpected, []);
+    assert.deepEqual(mock.errors, []);
+  });
+  await page.clock.install({ time: now - 1000 });
+  await page.clock.pauseAt(now);
+  page.on("pageerror", (error) => mock.errors.push(error.message));
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.href.startsWith(raw + "status-data/status.json?")) {
+      mock.requests.push(url.href);
+      return route.fulfill(mock.data === null ? { status: 503 } : { json: mock.data });
+    }
+    if (url.href.startsWith(raw + "master/graphs/")) return route.fulfill({ body: "" });
+    if (url.origin === site) {
+      if (
+        url.pathname === "/" ||
+        url.pathname.startsWith("/history/") ||
+        url.pathname.startsWith("/incident/")
+      )
+        return route.fulfill({
+          path: url.pathname === "/" ? "assets/index.html" : "assets/404.html",
+          status: url.pathname === "/" ? 200 : 404,
+        });
+      if (url.pathname === "/global.css" || url.pathname.startsWith("/fonts/"))
+        return route.fulfill({ contentType: "text/css", body: "" });
+      return route.fulfill({ path: "assets" + url.pathname });
+    }
+    mock.unexpected.push(url.href);
+    return route.abort();
+  });
+  await page.goto(site + path);
+  return { page, mock };
+}
+async function unknown(page) {
   await page.getByText(/現在の稼働状況は不明/).waitFor();
   assert.equal(await page.locator("main > article.up").isVisible(), false);
-  assert.equal(
-    await page.locator("h4").evaluate((el) => getComputedStyle(el, "::before").display),
-    "none",
-  );
-  assert.equal(await page.getByText("障害記録").isVisible(), true);
 }
-
-test("日本時間で表示し、開いたまま 15 分ちょうどで正常の帯と印を隠す", async (t) => {
-  const page = await openPage(t, () => success(start));
-  await page.getByText("2026/12/13 08:55 JST").waitFor();
-  await page.clock.fastForward(15 * minute - 1);
+test("トップ・履歴・障害詳細は静的ファイルだけを取得し、戻る操作と期間変更ができる", async (t) => {
+  const { page, mock } = await load(
+    t,
+    sample(now, [{ ...issue, state: "closed", closed_at: iso(now) }]),
+  );
+  await page.getByText("2026/12/13 08:55 JST", { exact: true }).first().waitFor();
+  assert.equal(await page.locator(".live-status article").count(), summary.length);
+  await page.getByText("24h", { exact: true }).click();
+  await page.locator('a[href="/history/assets"]').click();
+  await page.waitForURL("**/history/assets");
+  await page.getByText("123 ms", { exact: true }).waitFor();
+  await page.locator('a[href="/incident/42"]').click();
+  await page.getByText("確認しました", { exact: true }).waitFor();
+  await page.goBack();
+  await page.waitForURL("**/history/assets");
+  await page.goBack();
+  await page.locator("main > article.up").waitFor();
+  assert.equal(mock.requests.length, 1);
+});
+test("3分ごとに JSON だけを再取得し、障害と復旧を反映する", async (t) => {
+  const { page, mock } = await load(t);
+  await page.locator("main > article.up").waitFor();
+  mock.data = sample(now + 3 * minute, [issue]);
+  await page.clock.fastForward(3 * minute);
+  await page.locator(".down-active").waitFor();
+  assert.equal(await page.locator("main > article.up").count(), 0);
+  mock.data = sample(now + 6 * minute);
+  await page.clock.fastForward(3 * minute);
+  await page.locator("main > article.up").waitFor();
+  assert.equal(new Set(mock.requests).size, 3);
+});
+test("15分ちょうどで正常表示を隠し、復旧したら再表示する", async (t) => {
+  const { page, mock } = await load(t, sample(now - 14 * minute));
+  await page.locator("main > article.up").waitFor();
+  await page.clock.fastForward(minute - 1);
   assert.equal(await page.locator("main > article.up").isVisible(), true);
   await page.clock.fastForward(1);
-  await checkUnknown(page);
-  assert.equal(await page.locator("time").isVisible(), true);
-});
-
-test("古い結果の後に監視が復旧したら、古い画面を正常にせずページを読み直す", async (t) => {
-  let result = success(start - 15 * minute);
-  const page = await openPage(t, () => result);
-  await checkUnknown(page);
-  result = success(start + 2 * minute);
-  const reload = page.waitForEvent("load");
-  await page.clock.fastForward(3 * minute);
-  await reload;
-  await page.getByText("2026/12/13 08:57 JST").waitFor();
-  assert.equal(await page.locator("main > article.up").isVisible(), true);
-});
-
-test("取得失敗・空の履歴・未来の時刻でも正常扱いしない", async (t) => {
-  for (const response of [
-    { status: 403 },
-    { json: { workflow_runs: [] } },
-    success(start + minute),
-  ]) {
-    const page = await openPage(t, () => response);
-    await checkUnknown(page);
-    assert.equal(await page.locator("time").count(), 0);
-  }
-});
-
-test("履歴からトップへ戻っても表示は 1 つで再判定される", async (t) => {
-  let result = success(start);
-  const page = await openPage(t, () => result);
-  await page.locator("time").waitFor();
-  await page.locator("main").evaluate((el) => {
-    el.innerHTML = "<h1>履歴</h1>";
-  });
-  await page.clock.fastForward(3 * minute);
-  result = { status: 500 };
-  await page.locator("main").evaluate((el, html) => {
-    el.innerHTML = html;
-  }, home);
-  await checkUnknown(page);
-  assert.equal(await page.getByRole("status").count(), 1);
-});
-
-test("Upptime が初期描画で見出しを作り直しても API を二重に呼ばない", async (t) => {
-  let calls = 0;
-  const page = await openPage(t, () => {
-    calls++;
-    return success(start);
-  });
-  await page.locator("time").waitFor();
-  await page.locator("main").evaluate((el, html) => {
-    el.querySelector("header").removeAttribute("data-monitor");
-    el.innerHTML = html;
-  }, home);
-  await page.locator("time").waitFor();
-  assert.equal(calls, 1);
-  assert.equal(await page.locator("main > article.up").isVisible(), true);
-});
-
-test("公開 HTML とクライアントの両方がスクリプトを読んでも監視は一つだけ", async (t) => {
-  let calls = 0;
-  const page = await openPage(t, () => {
-    calls++;
-    return success(start);
-  });
-  await page.locator("time").waitFor();
-  await page.addScriptTag({ url: "/monitor.js" });
-  assert.equal(await page.getByRole("status").count(), 1);
-  assert.equal(calls, 1);
-});
-
-test("正常のままなら 3 分後にページを読み直さず最終確認だけを更新する", async (t) => {
-  let result = success(start);
-  const page = await openPage(t, () => result);
-  await page.route("**/issues?**", (route) => route.fulfill({ json: [] }));
-  await page.locator("time").waitFor();
-  await page.evaluate(() => {
-    window.initialPage = true;
-  });
-  result = success(start + 3 * minute);
-  await page.clock.fastForward(3 * minute);
-  await page.getByText("2026/12/13 08:58 JST").waitFor();
-  assert.equal(await page.evaluate(() => window.initialPage), true);
-  assert.equal(await page.locator("main > article.up").isVisible(), true);
-});
-
-test("新しい監視で障害の記録が増えたら、古い正常表示を読み直す", async (t) => {
-  let result = success(start);
-  const page = await openPage(t, () => result);
-  await page.route("**/issues?**", (route) => route.fulfill({ json: [{ number: 100 }] }));
-  await page.locator("time").waitFor();
-  result = success(start + 3 * minute);
-  const reload = page.waitForEvent("load");
-  await page.clock.fastForward(3 * minute);
-  await reload;
-  await page.getByText("2026/12/13 08:58 JST").waitFor();
-});
-
-test("障害一覧が取得できないときに最新の時刻だけで正常としない", async (t) => {
-  let result = success(start);
-  const page = await openPage(t, () => result);
-  await page.route("**/issues?**", (route) => route.fulfill({ status: 503 }));
-  await page.locator("time").waitFor();
-  result = success(start + 3 * minute);
-  await page.clock.fastForward(3 * minute);
-  await checkUnknown(page);
-});
-
-test("稼働表示は Uptime CI だけを読み、廃止した監視に依存しない", async (t) => {
-  const page = await openPage(t, () => success(start));
-  await page.locator('header[data-monitor="fresh"]').waitFor();
-  assert.equal(await page.locator("main > article.up").isVisible(), true);
-  assert.doesNotMatch(await page.locator(".monitor").innerText(), /ブラウザ/);
-  assert.equal((await page.requests()).filter((r) => r.url().includes("/browser.yml/")).length, 0);
-});
-
-const sharedKey = "p5stage-monitor-v1";
-async function anotherTab(page) {
-  const tab = await page.context().newPage();
-  tab.setDefaultTimeout(3000);
-  await tab.goto(page.url());
-  await tab.locator(".monitor time").waitFor();
-  return tab;
-}
-
-test("再読み込みと履歴からの復帰で期限を延ばさず、同時更新を1回にまとめる", async (t) => {
-  let runs = 0,
-    issues = 0,
-    at = start;
-  const page = await openPage(t, () => {
-    runs++;
-    return success(at);
-  });
-  await page.locator("time").waitFor();
-  await page.context().route("**/issues?**", (route) => {
-    issues++;
-    return route.fulfill({ json: [] });
-  });
+  await unknown(page);
+  mock.data = sample(now + 3 * minute);
   await page.clock.fastForward(2 * minute);
-  await page.reload();
-  await page.locator("time").waitFor();
-  await page.locator("main").evaluate((el) => el.replaceChildren());
-  await page.locator("main").evaluate((el, html) => {
-    el.innerHTML = html;
-  }, home);
-  await page.locator("time").waitFor();
-  const tab = await anotherTab(page);
-  assert.equal(runs, 1);
-  at += 3 * minute;
-  await page.clock.fastForward(minute);
-  await Promise.all([page, tab].map((p) => p.getByText("2026/12/13 08:58 JST").waitFor()));
-  assert.deepEqual([runs, issues], [2, 1]);
-  // 1時間分。Upptime 本体の初回4件はこのスクリプトの外で取得する。
-  for (let i = 2; i < 20; i++) {
-    at += 3 * minute;
-    await page.clock.fastForward(3 * minute);
-    const selector = `time[datetime="${new Date(at).toISOString()}"]`;
-    await Promise.all([page, tab].map((p) => p.locator(selector).waitFor()));
-  }
-  assert.deepEqual([runs, issues], [20, 19]);
+  await page.locator("main > article.up").waitFor();
 });
-
-test("共有した障害番号はタブごとの表示と比較し、障害と復旧時だけ読み直す", async (t) => {
-  let at = start,
-    issues = 0,
-    runs = 0;
-  const page = await openPage(t, () => {
-    runs++;
-    return success(at);
-  });
-  await page.locator("time").waitFor();
-  const tab = await anotherTab(page);
-  const tabs = [page, tab];
-  let open = [{ number: 123, title: "保存しない" }];
-  await page.context().route("**/issues?**", (route) => {
-    issues++;
-    return route.fulfill({ json: open });
-  });
-  for (const n of [1, 2]) {
-    if (n === 2) {
-      open = [];
-      for (const p of tabs)
-        await p.locator(".down-active").evaluate((el) => {
-          el.innerHTML = '<a href="/incident/123">記録</a>';
-        });
-    }
-    at += 3 * minute;
-    await page.evaluate(() => {
-      localStorage.setItem("issues-shinyaoguri-p5stage-status", "stale");
-      localStorage.setItem("closed-issues-shinyaoguri-p5stage-status", "stale");
-    });
-    const loads = tabs.map((p) => p.waitForEvent("load"));
-    await page.clock.fastForward(3 * minute);
-    await Promise.all(loads);
-    await Promise.all(tabs.map((p) => p.locator("time").waitFor()));
-    assert.equal(runs, n + 1);
-    assert.equal(issues, n);
-    const stored = await page.evaluate((key) => localStorage.getItem(key), sharedKey);
-    assert.doesNotMatch(stored, /保存しない/);
-    assert.deepEqual(JSON.parse(stored).open, n === 1 ? [123] : []);
-    assert.deepEqual(await page.evaluate(() => Object.keys(localStorage)), [sharedKey]);
+test("取得失敗・不正な状態・未来の時刻を正常にしない", async (t) => {
+  const invalid = sample();
+  invalid.sites[0].status = "broken";
+  for (const value of [null, {}, invalid, sample(now + minute)]) {
+    const { page } = await load(t, value);
+    await unknown(page);
   }
 });
-
-test("壊れた共有データ、未来の時計、期限切れを信用しない", async (t) => {
-  for (const value of [
-    "{",
-    JSON.stringify({ at: start + minute, timestamp: start, open: null }),
-    JSON.stringify({ at: start, timestamp: start, open: ["invalid"] }),
-    JSON.stringify({ at: start, timestamp: start - 15 * minute, open: [] }),
-  ]) {
-    let calls = 0;
-    const page = await openPage(
-      t,
-      () => {
-        calls++;
-        return { status: 403 };
-      },
-      (p) => p.addInitScript(([key, data]) => localStorage.setItem(key, data), [sharedKey, value]),
-    );
-    await checkUnknown(page);
-    assert.equal(calls, 1);
-  }
-});
-
-test("保存とロックを使えない環境でも直接確認し、失敗後に正常表示を残さない", async (t) => {
-  let result = success(start);
-  const page = await openPage(
-    t,
-    () => result,
-    (p) =>
-      p.addInitScript(() => {
-        Object.defineProperty(window, "localStorage", {
-          get() {
-            throw new Error("denied");
-          },
-        });
-        Object.defineProperty(navigator, "locks", { value: undefined });
-      }),
-  );
-  await page.locator("time").waitFor();
-  assert.equal(await page.locator("main > article.up").isVisible(), true);
-  result = { status: 500 };
+test("取得できなくなっても前回の履歴は残す", async (t) => {
+  const { page, mock } = await load(t);
+  await page.locator("main > article.up").waitFor();
+  mock.data = null;
   await page.clock.fastForward(3 * minute);
-  await checkUnknown(page);
+  await unknown(page);
+  assert.equal(await page.locator(".live-status article").count(), summary.length);
+});
+test("直接開いた記録の本文は文字として表示する", async (t) => {
+  const { page } = await load(
+    t,
+    sample(now, [{ ...issue, body: "<img src=x onerror=alert(1)>" }]),
+    "/incident/42",
+  );
+  await page.getByText(/<img src=x/).waitFor();
+  assert.equal(await page.locator("main img").count(), 0);
+});
+test("メンテナンスの予定を表示し、単独で低下したサービスも見逃さない", async (t) => {
+  const data = sample(now, [
+    {
+      ...issue,
+      kind: "maintenance",
+      title: "更新作業",
+      start: iso(now + minute),
+      end: iso(now + 5 * minute),
+    },
+  ]);
+  data.sites[0].status = "degraded";
+  const { page } = await load(t, data);
+  await page.getByText("更新作業").waitFor();
+  assert.equal(await page.locator("main > article.up").count(), 0);
+  assert.equal(await page.locator(".live-status article.degraded").count(), 1);
+});
+test("直接アクセス用の HTML とトップは同じ静的ページを配信する", () => {
+  assert.equal(readFileSync("assets/404.html", "utf8"), readFileSync("assets/index.html", "utf8"));
+});
+test("不正なコメントや日時を含むデータから正常表示を作らない", async (t) => {
+  for (const bad of [{ end: "invalid" }, { comments: [{ created_at: iso(now), body: null }] }]) {
+    const { page } = await load(t, sample(now, [{ ...issue, ...bad }]), "/incident/42");
+    await unknown(page);
+  }
+});
+test("古い配信結果で確認時刻を巻き戻さず、履歴で状態を不明にする", async (t) => {
+  const { page, mock } = await load(t, sample(), "/history/assets");
+  await page.getByText("正常", { exact: true }).waitFor();
+  mock.data = sample(now - minute);
+  await page.clock.fastForward(3 * minute);
+  await unknown(page);
+  assert.equal(await page.locator(".monitor time").getAttribute("datetime"), iso(now));
+  await page.getByText("不明", { exact: true }).waitFor();
 });

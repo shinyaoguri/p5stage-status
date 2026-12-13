@@ -38,21 +38,27 @@ Base64 デコードし、その SHA-256 をキーに `p5stage-assets/blobs/<sha2
 gh api --method PUT repos/shinyaoguri/p5stage-status/environments/uptime-delay -F wait_timer=3
 ```
 
-## 最終確認時刻
+## 静的ページと最終確認時刻
 
-[監視の実行履歴](https://github.com/shinyaoguri/p5stage-status/actions/workflows/uptime.yml) から、
-既定ブランチで最後に成功した Uptime CI の `updated_at` を読み、完了時刻の目安として日本時間で表示する。
-各サービスの履歴ファイルは毎回更新されるとは限らない。
+[Uptime timer](.github/workflows/uptime-timer.yml) の既存ジョブが次の監視を予約した後、
+[直前に成功した Uptime CI](https://github.com/shinyaoguri/p5stage-status/actions/workflows/uptime.yml) の
+`updated_at` を完了時刻の目安として、[status.json](https://raw.githubusercontent.com/shinyaoguri/p5stage-status/status-data/status.json)
+を専用の `status-data` ブランチに公開する。通常は監視完了の約 3 分後。タイマーの遅延や配信キャッシュでさらに遅れることがある。
+監視ごとの Pages ビルドは不要。直近の実行に成功がない場合や生成に失敗した場合、古い確認時刻が残る。
 
-[表示スクリプト](assets/monitor.js) は閲覧端末の時計で 15 分以上経過した場合や、
-GitHub API から時刻を取得できない場合に、現在の稼働状況を「不明」とする。
-正常の帯や各サービスの状態を示す印は隠し、障害の記録と集計値は残す。
-表示中は 3 分ごと、または 15 分の期限のうち早い方で再確認する。
-新しい監視結果があれば、発生中の障害の一覧も照合する。障害の増減や監視の復旧時にはページ全体を再読み込みする。
+[生成処理](scripts/status.rb) は状態と直近の記録値を各 `history/<slug>.yml` から、
+期間別の稼働率と平均応答時間を日次の `history/summary.json` から読む。個別の履歴は毎回更新されるとは限らない。
+障害と計画メンテナンスは GitHub Actions 側で公開 Issue から取得し、変更のないコメントを再利用する。
+
+GitHub Pages では Upptime の書き出し後に `assets/` からトップと直接アクセス用の `404.html` を配置する。
+[表示スクリプト](assets/monitor.js) は公開 JSON と既存のグラフ画像を GitHub から読み、閲覧者の GitHub API 枠は使わない。
+表示中は 3 分ごとに JSON を取得し、非表示中に更新時刻を過ぎたら復帰時に確認する。
+日本時間で表示した最終確認から閲覧端末の時計で 15 分以上経過したときや、取得失敗時は「不明」に切り替える。
+正常の帯と各サービスの状態を隠し、開いているページに残った記録や集計値は引き続き表示する。
 
 ### 表示のテスト
 
-Node.js と Playwright の Chromium で、GitHub API の応答と時刻を固定して確認できる。
+`ruby tests/status.rb` で生成処理を、Node.js と Playwright の Chromium で静的ファイルの応答と時刻を固定して表示を検証する。
 
 ```sh
 deps=$(mktemp -d)

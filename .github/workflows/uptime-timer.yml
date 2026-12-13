@@ -5,6 +5,8 @@ on:
     paths:
       - .github/workflows/uptime-timer.yml
       - .upptimerc.yml
+      - assets/index.html
+      - assets/404.html
       - assets/monitor.js
       - assets/p5stage-theme.css
       - scripts/uptime-timer.mjs
