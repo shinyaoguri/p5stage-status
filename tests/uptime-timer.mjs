@@ -17,7 +17,7 @@ function fixture({
   const sent = [];
   async function api(path, body) {
     if (path === "runs/123") return { created_at: ago(elapsed), run_number: number, event };
-    if (path === "workflows/uptime.yml/runs?branch=master&per_page=1") {
+    if (path === "workflows/uptime.yml/runs?branch=master&per_page=5") {
       return { workflow_runs: [{ created_at: ago(last), status }] };
     }
     assert.deepEqual(body, { ref: "master" });
@@ -60,14 +60,28 @@ test("監視の起動に失敗しても次の待機は残し、失敗を報告�
 test("5回ごとと監視設定の push 時に詳細確認する", async () => {
   for (const number of [54, 55, 56, 57, 58, 59, 60]) {
     const { run, sent } = fixture({ number, status: "in_progress" });
-    assert.equal(await run(), number === 55 || number === 60);
+    assert.equal((await run()).due, number === 55 || number === 60);
     assert.deepEqual(sent, [next]);
   }
-  assert.equal(await fixture({ event: "push" }).run(), true);
+  assert.equal((await fixture({ event: "push" }).run()).due, true);
 });
 
 test("次の予約が422でも今回の監視は起動し、予約エラーは隠さない", async () => {
   const { run, sent } = fixture({ timerFail: true });
   await assert.rejects(run, /422/);
   assert.deepEqual(sent, [next, uptime]);
+});
+
+test("進行中・失敗した監視とタイマーの時刻で最終成功時刻を更新しない", async () => {
+  const history = [
+    { status: "in_progress", updated_at: ago(5) },
+    { status: "completed", conclusion: "failure", updated_at: ago(30) },
+  ];
+  const api = async (path) => {
+    if (path === "runs/123") return { created_at: ago(180) };
+    if (path.includes("runs?")) return { workflow_runs: history };
+  };
+  assert.equal((await tick(api, "123", now)).checkedAt, undefined);
+  history.push({ status: "completed", conclusion: "success", updated_at: ago(900) });
+  assert.equal((await tick(api, "123", now)).checkedAt, ago(900));
 });
