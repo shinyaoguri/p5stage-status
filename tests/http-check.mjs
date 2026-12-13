@@ -107,3 +107,21 @@ test("継続中の起票を重複させず、未確認では閉じず、成功�
   await send();
   assert.deepEqual(writes, ["issues", "issues/42"]);
 });
+
+test("curl の応答は画像のバイト列と確認画面のヘッダーを保ち、リダイレクトを追わない", async () => {
+  const { curlGet } = await import("../scripts/http-check.mjs");
+  const run = async (binary, args) => {
+    assert.equal(binary, "curl");
+    assert.equal(args.at(-1), png);
+    assert.ok(!args.includes("-L") && !args.includes("--location"));
+    assert.ok(args.includes("--max-time"));
+    return {
+      stdout: bytes,
+      stderr: Buffer.from('403\n{"cf-mitigated":["challenge"],"content-type":["image/png"]}'),
+    };
+  };
+  const response = await curlGet(png, {}, run);
+  assert.equal(response.status, 403);
+  assert.equal(response.headers.get("cf-mitigated"), "challenge");
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
+});

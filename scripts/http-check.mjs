@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -9,6 +11,35 @@ const fixture = Buffer.from(
 );
 const digest = createHash("sha256").update(fixture).digest("hex");
 const image = `https://assets.p5stage.org/a/${digest}/probe.png`;
+
+// Upptime と同じ libcurl を使う。本文 (PNG を含む) とヘッダーを別々に受け取る。
+// リダイレクトは追わず、判定に必要な 403 等の応答もそのまま返す。
+export async function curlGet(url, { signal }, run = promisify(execFile)) {
+  const { stdout, stderr } = await run(
+    "curl",
+    [
+      "--disable",
+      "--silent",
+      "--proto",
+      "=https",
+      "--max-time",
+      "10",
+      "--user-agent",
+      "p5stage-status/1.0 (+https://status.p5stage.org/)",
+      "--write-out",
+      "%{stderr}%{response_code}\n%{header_json}",
+      "--url",
+      url,
+    ],
+    { encoding: "buffer", maxBuffer: 4 * 1024 * 1024, signal },
+  );
+  const [code, ...lines] = stderr.toString().split("\n");
+  const headers = new Headers();
+  for (const [name, values] of Object.entries(JSON.parse(lines.join("\n")))) {
+    for (const value of values) headers.append(name, value);
+  }
+  return new Response(stdout, { status: Number(code), headers });
+}
 
 class Challenge extends Error {}
 
@@ -86,7 +117,7 @@ function checks(get) {
   ];
 }
 
-export async function inspect(get = fetch) {
+export async function inspect(get = curlGet) {
   const failed = [],
     unknown = [];
   for (const [name, check] of checks(get)) {
@@ -97,7 +128,11 @@ export async function inspect(get = fetch) {
         break;
       } catch (error) {
         // JSON の構文エラーなどに含まれる応答本文はログに出さない。
-        console.log(name, attempt, error.constructor === Error ? error.message : error.name);
+        console.log(
+          name,
+          attempt,
+          error.constructor === Error && !error.cmd ? error.message : error.name,
+        );
         if (error instanceof Challenge) {
           console.warn(`::warning::${name} を確認できませんでした (Cloudflare)`);
           unknown.push(name);
