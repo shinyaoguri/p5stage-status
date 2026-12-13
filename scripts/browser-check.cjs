@@ -1,0 +1,89 @@
+const { chromium } = require("playwright");
+const assert = require("node:assert/strict");
+const { createHash } = require("node:crypto");
+const { readFileSync } = require("node:fs");
+
+const png = Buffer.from(readFileSync(`${__dirname}/probe.png.base64`, "utf8"), "base64");
+const hash = createHash("sha256").update(png).digest("hex");
+const asset = `https://assets.p5stage.org/a/${hash}/probe.png`;
+
+// ランナーが描画を通知した後、ダブルバッファのうち実際に描いた方を調べる。
+async function sketch(page, width) {
+  for (const frame of page.frames()) {
+    if (frame.url() !== "about:srcdoc") continue;
+    if (
+      await frame.evaluate((w) => {
+        const canvas = document.querySelector("canvas");
+        return Boolean(window.p5 && canvas && (!w || canvas.width === w));
+      }, width)
+    )
+      return frame;
+  }
+  throw new Error("p5.js の Canvas がありません");
+}
+
+async function check(page) {
+  page.setDefaultTimeout(20_000);
+  await page.goto("https://p5stage.org/", { waitUntil: "domcontentloaded" });
+  await page.locator('#hero-stage[data-state="running"]').waitFor();
+  const hero = await sketch(page);
+  const first = await hero.evaluate(() => window.frameCount);
+  await hero.waitForFunction((start) => {
+    if (!(window.frameCount > start)) return false;
+    const canvas = document.querySelector("canvas");
+    const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+    const pixels = new Uint32Array(data.buffer);
+    return pixels.some((pixel) => pixel !== pixels[0]);
+  }, first);
+  console.log("公式見本の描画とフレーム更新を確認");
+
+  await page.goto("https://p5stage.org/edit", { waitUntil: "domcontentloaded" });
+  await page.locator('#run[data-generation="1"]').waitFor();
+  await page.locator("#editor .view-lines").click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Delete");
+  await page.keyboard.insertText(
+    "function setup(){pixelDensity(1); createCanvas(37,29); background(17,43,97); noLoop();}",
+  );
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await page.locator('#run[data-generation]:not([data-generation="1"])').waitFor();
+  const editor = await sketch(page, 37);
+  const color = await editor.evaluate(() => [
+    ...document.querySelector("canvas").getContext("2d").getImageData(0, 0, 1, 1).data,
+  ]);
+  assert.deepEqual(color, [17, 43, 97, 255]);
+  console.log("未ログインでの編集と再実行を確認");
+
+  // 実際のスケッチのオリジンから読み、CORS とデコード、画素の読み出しを確認する。
+  const image = await editor.evaluate(async (url) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.src = url;
+    await img.decode();
+    const ctx = document.createElement("canvas").getContext("2d");
+    ctx.drawImage(img, 0, 0);
+    return [img.naturalWidth, img.naturalHeight, ...ctx.getImageData(0, 0, 1, 1).data];
+  }, asset);
+  assert.deepEqual(image, [1, 1, 61, 245, 214, 255]);
+  console.log("画像配信とスケッチからの画素読み出しを確認");
+}
+
+async function run() {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    page.on("response", (response) => {
+      if (response.url() === asset) console.log("probe.png HTTP", response.status());
+    });
+    await check(page);
+  } finally {
+    await browser.close();
+  }
+}
+
+module.exports = { check, asset };
+if (require.main === module)
+  run().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });

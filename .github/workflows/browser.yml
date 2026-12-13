@@ -1,0 +1,56 @@
+name: Browser check
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths: [.github/workflows/browser.yml, scripts/browser-check.cjs, scripts/browser-incident.mjs]
+  pull_request:
+    paths: [.github/workflows/browser.yml, scripts/browser-*, scripts/probe.png.base64, tests/browser-*, tests/monitor.cjs, assets/monitor.js, assets/p5stage-theme.css]
+
+concurrency:
+  group: browser-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    outputs:
+      result: ${{ steps.probe.outcome }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install Playwright
+        run: |
+          npm install --prefix "$RUNNER_TEMP/probe" --no-audit --no-fund --ignore-scripts playwright@1.65.2
+          "$RUNNER_TEMP/probe/node_modules/.bin/playwright" install --only-shell chromium
+          echo "NODE_PATH=$RUNNER_TEMP/probe/node_modules" >> "$GITHUB_ENV"
+      - if: github.event_name == 'pull_request'
+        run: node --test tests/browser-*.mjs tests/monitor.cjs
+      - name: Check production with one retry
+        if: github.ref == 'refs/heads/master' && github.repository == 'shinyaoguri/p5stage-status'
+        id: probe
+        run: timeout 100 node scripts/browser-check.cjs || timeout 100 node scripts/browser-check.cjs
+
+  incident:
+    needs: check
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/master' && github.repository == 'shinyaoguri/p5stage-status' &&
+      (needs.check.outputs.result == 'success' || needs.check.outputs.result == 'failure')
+    permissions:
+      contents: read
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: node scripts/browser-incident.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.check.outputs.result }}

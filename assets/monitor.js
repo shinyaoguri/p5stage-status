@@ -7,6 +7,8 @@
 
   const repo = "https://api.github.com/repos/shinyaoguri/p5stage-status";
   const runs = `${repo}/actions/workflows/uptime.yml/runs?branch=master&status=success&per_page=1`;
+  const browserRuns = `${repo}/actions/workflows/browser.yml/runs?branch=master&status=completed&per_page=1`;
+  const browserExpiry = 35 * 60_000;
   const expiry = 15 * 60_000;
   const interval = 3 * 60_000;
   const format = new Intl.DateTimeFormat("ja-JP", {
@@ -34,11 +36,85 @@
     return open.length !== shown.size || open.some((issue) => !shown.has(String(issue.number)));
   }
 
+  function appendTime(container, timestamp) {
+    const time = document.createElement("time");
+    time.dateTime = new Date(timestamp).toISOString();
+    time.textContent = format.format(timestamp) + " JST";
+    container.append(time);
+  }
+
   function monitor(header) {
     const notice = document.createElement("div");
     notice.className = "monitor";
     notice.setAttribute("role", "status");
+    const http = document.createElement("div");
+    http.className = "http-check";
+    const browser = document.createElement("div");
+    browser.className = "browser-check";
+    notice.append(http, browser);
     header.append(notice);
+
+    // 15 分ごとの動作確認は HTTP と別に扱う。匿名 API の消費は毎時約 10 回に抑える。
+    let browserState = "checking";
+    let browserDue = 0;
+    let browserTimer;
+    let browserDeadline = 0;
+
+    let browserLimit;
+    function checkingBrowser() {
+      browserState = header.dataset.browser = "checking";
+      browser.textContent = "ブラウザでの動作を確認しています…";
+    }
+
+    async function checkBrowser() {
+      clearTimeout(browserTimer);
+      if (document.hidden) {
+        browserDue = 0;
+        return;
+      }
+      browserDue = undefined;
+      const remaining = browserDeadline - Date.now();
+      if (remaining > 0) browserLimit = setTimeout(checkingBrowser, remaining);
+      else checkingBrowser();
+      let timestamp;
+      let result;
+      try {
+        const {
+          workflow_runs: [run],
+        } = await read(browserRuns);
+        const latest = Date.parse(run?.updated_at);
+        if (latest <= Date.now()) {
+          timestamp = latest;
+          result = run.conclusion;
+        }
+      } catch {
+        // 最新の結果を確認できない場合は不明に戻す。
+      }
+      clearTimeout(browserLimit);
+      if (!notice.isConnected) return;
+      browserDeadline = timestamp ? timestamp + browserExpiry : 0;
+      browserState =
+        Date.now() < browserDeadline && ["success", "failure"].includes(result)
+          ? result
+          : "unknown";
+      header.dataset.browser = browserState;
+      browser.replaceChildren("ブラウザ確認 ");
+      if (timestamp) {
+        appendTime(browser, timestamp);
+      }
+      if (browserState !== "success") {
+        const warning = document.createElement("strong");
+        warning.textContent =
+          browserState === "failure"
+            ? "ブラウザ確認に失敗しました。"
+            : "最近の確認結果がないため、ブラウザでの動作は不明です。";
+        browser.append(warning);
+      }
+      browserDue = Date.now() + 2 * interval;
+      if (browserDeadline > Date.now()) browserDue = Math.min(browserDue, browserDeadline);
+      browserTimer = setTimeout(checkBrowser, browserDue - Date.now());
+    }
+
     let timer;
     let due = 0;
     let previous;
@@ -54,21 +130,18 @@
       previous = timestamp;
       state = fresh ? "fresh" : "unknown";
       header.dataset.monitor = state;
-      notice.replaceChildren("最終確認 ");
+      http.replaceChildren("最終確認 ");
       if (timestamp) {
-        const time = document.createElement("time");
-        time.dateTime = new Date(timestamp).toISOString();
-        time.textContent = format.format(timestamp) + " JST";
-        notice.append(time);
+        appendTime(http, timestamp);
       } else {
-        notice.textContent = "最終確認時刻を取得できません。";
+        http.textContent = "最終確認時刻を取得できません。";
       }
       if (!fresh) {
         const warning = document.createElement("strong");
         warning.textContent = timestamp
           ? "最後の監視から15分以上経過したため、現在の稼働状況は不明です。"
           : "現在の稼働状況は不明です。";
-        notice.append(warning);
+        http.append(warning);
       }
       due = Date.now() + interval;
       if (fresh) due = Math.min(due, timestamp + expiry);
@@ -78,7 +151,7 @@
     function checking() {
       state = "checking";
       header.dataset.monitor = state;
-      notice.textContent = "監視時刻を確認しています…";
+      http.textContent = "監視時刻を確認しています…";
     }
 
     async function check() {
@@ -115,18 +188,23 @@
 
     // バックグラウンドでタイマーが止まっていても、復帰時に期限を確認する。
     function resume() {
+      if (!document.hidden && browserDue <= Date.now()) checkBrowser();
       if (!document.hidden && due <= Date.now()) check();
     }
     document.addEventListener("visibilitychange", resume);
+    checkBrowser();
     check();
     return {
       attach(next) {
         if (notice.parentElement === next) return;
         next.dataset.monitor = state;
+        next.dataset.browser = browserState;
         header = next;
         header.append(notice);
       },
       stop() {
+        clearTimeout(browserLimit);
+        clearTimeout(browserTimer);
         clearTimeout(timer);
         clearTimeout(deadline);
         document.removeEventListener("visibilitychange", resume);
