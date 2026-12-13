@@ -25,11 +25,12 @@ class SnapshotTest < Minitest::Test
   end
 
   def test_current_status_comes_from_history
-    @summary.first["status"] = "down"
+    current = YAML.safe_load(File.read("history/p5stage.yml"), permitted_classes: [Time]).fetch("status")
+    @summary.first["status"] = current == "down" ? "up" : "down"
     data = build
     assert_equal @at, data["checkedAt"]
     assert_equal @summary.size, data["sites"].length
-    assert_equal YAML.load_file("history/p5stage.yml")["status"], data["sites"].first["status"]
+    assert_equal current, data["sites"].first["status"]
     assert_equal @summary.first["uptimeWeek"], data["sites"].first["uptimeWeek"]
     assert_equal 2, @calls.size
   end
