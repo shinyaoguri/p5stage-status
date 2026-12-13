@@ -79,7 +79,7 @@ function resource(url) {
 }
 
 async function run() {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ headless: !process.env.DISPLAY });
   try {
     const page = await browser.newPage();
     page.on("response", (response) => {

@@ -27,12 +27,12 @@ jobs:
       - name: Install Playwright
         run: |
           npm install --prefix "$RUNNER_TEMP/probe" --no-audit --no-fund --ignore-scripts playwright@1.65.2
-          "$RUNNER_TEMP/probe/node_modules/.bin/playwright" install --only-shell chromium
+          "$RUNNER_TEMP/probe/node_modules/.bin/playwright" install --no-shell chromium
           echo "NODE_PATH=$RUNNER_TEMP/probe/node_modules" >> "$GITHUB_ENV"
       - if: github.event_name == 'pull_request'
         run: node --test tests/browser-*.mjs tests/monitor.cjs
       - if: github.ref == 'refs/heads/codex/browser-diagnostics'
-        run: timeout 100 node scripts/browser-check.cjs
+        run: xvfb-run -a timeout 100 node scripts/browser-check.cjs
       - name: Check production with one retry
         if: github.ref == 'refs/heads/master' && github.repository == 'shinyaoguri/p5stage-status'
         id: probe
