@@ -14,6 +14,12 @@ class EndpointsTest < Minitest::Test
     %w[p5stage p5stage-health preview github].each { |slug| assert @by_slug.key?(slug) }
   end
 
+  def test_home_requires_the_real_page
+    home = @by_slug.fetch("p5stage")
+    assert_equal [200], home["expectedStatusCodes"]
+    assert_equal 'id="hero-stage"', home["__dangerous__body_down_if_text_missing"]
+  end
+
   def test_runner_must_match_its_parent
     { "preview" => "p5stage.org", "sketch-runner" => "p5stage.org",
       "cast-runner" => "cast.p5stage.org" }.each do |slug, parent|
