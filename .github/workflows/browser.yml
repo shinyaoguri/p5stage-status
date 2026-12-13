@@ -2,7 +2,7 @@ name: Browser check
 on:
   workflow_dispatch:
   push:
-    branches: [master]
+    branches: [master, codex/browser-diagnostics]
     paths: [.github/workflows/browser.yml, scripts/browser-check.cjs, scripts/browser-incident.mjs]
   pull_request:
     paths: [.github/workflows/browser.yml, scripts/browser-*, scripts/probe.png.base64, tests/browser-*, tests/monitor.cjs, assets/monitor.js, assets/p5stage-theme.css]
@@ -31,6 +31,8 @@ jobs:
           echo "NODE_PATH=$RUNNER_TEMP/probe/node_modules" >> "$GITHUB_ENV"
       - if: github.event_name == 'pull_request'
         run: node --test tests/browser-*.mjs tests/monitor.cjs
+      - if: github.ref == 'refs/heads/codex/browser-diagnostics'
+        run: timeout 100 node scripts/browser-check.cjs
       - name: Check production with one retry
         if: github.ref == 'refs/heads/master' && github.repository == 'shinyaoguri/p5stage-status'
         id: probe

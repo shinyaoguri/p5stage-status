@@ -68,20 +68,48 @@ async function check(page) {
   console.log("画像配信とスケッチからの画素読み出しを確認");
 }
 
+// 利用者の作品、画像、URL のクエリはログに載せない。
+function resource(url) {
+  const { origin, pathname } = new URL(url);
+  if (url === asset) return "probe.png";
+  if (origin === "https://p5stage.org" && pathname === "/") return "home";
+  if (origin === "https://p5stage.org" && pathname === "/edit") return "editor";
+  if (origin === "https://preview.p5stage.org" && pathname === "/runner/") return "runner";
+  if (origin === "https://cdn.jsdelivr.net" && pathname.endsWith("/p5.min.js")) return "p5.js";
+}
+
 async function run() {
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();
     page.on("response", (response) => {
-      if (response.url() === asset) console.log("probe.png HTTP", response.status());
+      const name = resource(response.url());
+      if (name || (!response.ok() && response.request().resourceType() === "script")) {
+        console.log(name || "script", "HTTP", response.status(), response.headers()["cf-mitigated"] || "");
+      }
     });
-    await check(page);
+    page.on("requestfailed", request => {
+      const name = resource(request.url());
+      if (name || request.resourceType() === "script") console.log(name || "script", "request failed", request.failure()?.errorText);
+    });
+    page.on("pageerror", error => console.log("page error", error.name));
+    try {
+      await check(page);
+    } catch (error) {
+      console.log("document", await page.evaluate(() => ({
+        ready: document.readyState,
+        hero: !!document.querySelector("#hero-stage"),
+        frames: document.querySelectorAll("iframe").length,
+        editor: !!document.querySelector("#editor"),
+      })).catch(() => "unavailable"));
+      throw error;
+    }
   } finally {
     await browser.close();
   }
 }
 
-module.exports = { check, asset };
+module.exports = { check, asset, resource };
 if (require.main === module)
   run().catch((error) => {
     console.error(error);
