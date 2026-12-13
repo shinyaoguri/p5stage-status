@@ -1,14 +1,19 @@
-// Upptime の history は監視のたびに書き換わるとは限らない。
-// 既定ブランチで成功した Uptime CI の更新時刻を完了時刻の目安にする。
+// 閲覧側で取得するのは Actions が公開した JSON と Upptime の静的グラフだけ。
 (() => {
-  // 生成 HTML と Sapper の両方が同じスクリプトを実行することがある。
-  if (window.p5stageMonitorStarted) return;
-  window.p5stageMonitorStarted = true;
-
-  const repo = "https://api.github.com/repos/shinyaoguri/p5stage-status";
-  const runs = `${repo}/actions/workflows/uptime.yml/runs?branch=master&status=success&per_page=1`;
-  const expiry = 15 * 60_000;
+  const root = document.getElementById("status-root");
+  if (!root) return;
+  const repo = "shinyaoguri/p5stage-status";
+  const raw = "https://raw.githubusercontent.com/" + repo;
+  const github = "https://github.com/" + repo;
   const interval = 3 * 60_000;
+  const expiry = 15 * 60_000;
+  const periods = [
+    ["Day", "24h", "day"],
+    ["Week", "7d", "week"],
+    ["Month", "30d", "month"],
+    ["Year", "1y", "year"],
+    ["", "全期間", ""],
+  ];
   const format = new Intl.DateTimeFormat("ja-JP", {
     timeZone: "Asia/Tokyo",
     year: "numeric",
@@ -19,206 +24,338 @@
     hourCycle: "h23",
   });
 
-  async function read(url) {
-    const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(10_000) });
-    if (!response.ok) throw new Error(`GitHub API: ${response.status}`);
-    return response.json();
+  let data;
+  let period = periods[1];
+  let failed = false;
+  let loading = false;
+  let due = 0;
+  let refreshTimer;
+  let expiryTimer;
+
+  function node(tag, className, ...children) {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    element.append(...children);
+    return element;
+  }
+  function link(href, label) {
+    const a = node("a", "", label);
+    a.href = href;
+    return a;
+  }
+  function time(value) {
+    const element = node("time", "", format.format(new Date(value)) + " JST");
+    element.dateTime = value;
+    return element;
   }
 
-  // 同じブラウザの再表示と複数タブで結果を共有する。読み出しで期限は延ばさない。
-  const sharedKey = "p5stage-monitor-v1";
-  function cached() {
-    try {
-      const sample = JSON.parse(localStorage.getItem(sharedKey));
-      const now = Date.now();
-      if (
-        sample &&
-        Number.isSafeInteger(sample.at) &&
-        sample.at <= now &&
-        now < sample.at + interval &&
-        Number.isSafeInteger(sample.timestamp) &&
-        sample.timestamp <= sample.at &&
-        now < sample.timestamp + expiry &&
-        (sample.open === null ||
-          (Array.isArray(sample.open) && sample.open.every(Number.isSafeInteger)))
+  function validDate(value) {
+    return typeof value === "string" && Number.isFinite(Date.parse(value));
+  }
+
+  function valid(value) {
+    return (
+      validDate(value?.checkedAt) &&
+      Date.parse(value.checkedAt) <= Date.now() &&
+      Array.isArray(value.sites) &&
+      value.sites.length > 0 &&
+      value.sites.every(
+        (site) =>
+          typeof site.slug === "string" &&
+          /^[a-z0-9-]+$/.test(site.slug) &&
+          typeof site.name === "string" &&
+          ["up", "down", "degraded"].includes(site.status),
+      ) &&
+      Array.isArray(value.issues) &&
+      value.issues.every(
+        (issue) =>
+          Number.isSafeInteger(issue.number) &&
+          ["open", "closed"].includes(issue.state) &&
+          ["status", "maintenance"].includes(issue.kind) &&
+          Array.isArray(issue.sites) &&
+          typeof issue.title === "string" &&
+          typeof issue.body === "string" &&
+          validDate(issue.created_at) &&
+          [issue.start, issue.end, issue.closed_at].every(
+            (date) => date == null || validDate(date),
+          ) &&
+          Array.isArray(issue.comments) &&
+          issue.comments.every(
+            (comment) => validDate(comment.created_at) && typeof comment.body === "string",
+          ),
       )
-        return sample;
-    } catch {
-      // 保存が許されていない場合や壊れている場合は GitHub に直接問い合わせる。
-    }
+    );
   }
 
-  async function sampleStatus(previous) {
-    let sample = cached();
-    const hit = !!sample;
-    if (!sample) {
-      const {
-        workflow_runs: [run],
-      } = await read(runs);
-      const timestamp = Date.parse(run?.updated_at);
-      const at = Date.now();
-      if (run?.conclusion !== "success" || !(timestamp <= at)) throw new Error("Invalid run");
-      sample = { at, timestamp, open: null };
-    }
-    // 初回の障害一覧は Upptime が読む。新しい時刻を最初に読んだのが
-    // 新規タブでも、表示中のタブが障害番号を補えるようにする。
-    const now = Date.now();
-    if (
-      sample.open === null &&
-      previous !== sample.timestamp &&
-      previous + expiry > now &&
-      sample.timestamp + expiry > now
-    ) {
-      const open = await read(`${repo}/issues?state=open&labels=status`);
-      sample.open = open.map((issue) => issue.number);
-      if (!sample.open.every(Number.isSafeInteger)) throw new Error("Invalid issues");
-    } else if (hit) return sample;
-    try {
-      localStorage.setItem(sharedKey, JSON.stringify(sample));
-    } catch {
-      // 容量不足などのときもこのタブでの判定は続ける。
-    }
-    return sample;
-  }
-
-  async function sharedStatus(previous) {
-    // ロック取得後にキャッシュを読むことで、同時更新でも後続が先行の結果を使う。
-    let started = false;
-    try {
-      if (navigator.locks)
-        return await navigator.locks.request(sharedKey, () => {
-          started = true;
-          return sampleStatus(previous);
-        });
-    } catch (error) {
-      // ロック自体が使えない場合だけ直接実行し、API の失敗を再試行しない。
-      if (started) throw error;
-    }
-    return sampleStatus(previous);
-  }
-
-  function incidentsChanged(open) {
-    const links = document.querySelectorAll("main .down-active a[href*='/incident/']");
-    const shown = new Set(Array.from(links, (link) => link.pathname.split("/").pop()));
-    return open.length !== shown.size || open.some((number) => !shown.has(String(number)));
-  }
-
-  function monitor(header) {
-    const notice = document.createElement("div");
-    notice.className = "monitor";
+  function header(title, fresh) {
+    const notice = node("div", "monitor");
     notice.setAttribute("role", "status");
-    header.append(notice);
-    let timer;
-    let due = 0;
-    let previous;
-    let deadline;
-    let state;
-
-    function display({ timestamp, at, open }) {
-      const fresh = timestamp + expiry > Date.now();
-      if (
-        fresh &&
-        previous !== undefined &&
-        previous !== timestamp &&
-        (!(previous + expiry > Date.now()) || (open && incidentsChanged(open)))
-      ) {
-        // Upptime の一覧キャッシュが残っている間も、変化した障害を読み直す。
-        try {
-          localStorage.removeItem("issues-shinyaoguri-p5stage-status");
-          localStorage.removeItem("closed-issues-shinyaoguri-p5stage-status");
-        } catch {
-          /* ストレージ無効時にも画面は更新する。 */
-        }
-        location.reload();
-        return;
-      }
-      previous = timestamp;
-      state = fresh ? "fresh" : "unknown";
-      header.dataset.monitor = state;
-      notice.replaceChildren("最終確認 ");
-      if (timestamp) {
-        const time = document.createElement("time");
-        time.dateTime = new Date(timestamp).toISOString();
-        time.textContent = format.format(timestamp) + " JST";
-        notice.append(time);
-      } else {
-        notice.textContent = "最終確認時刻を取得できません。";
-      }
-      if (!fresh) {
-        const warning = document.createElement("strong");
-        warning.textContent = timestamp
-          ? "最後の監視から15分以上経過したため、現在の稼働状況は不明です。"
-          : "現在の稼働状況は不明です。";
-        notice.append(warning);
-      }
-      due = at + interval;
-      if (fresh) due = Math.min(due, timestamp + expiry);
-      timer = setTimeout(check, due - Date.now());
+    if (data) notice.append("最終確認 ", time(data.checkedAt));
+    if (!fresh) {
+      const reason = failed ? "監視結果を取得できないため" : "最後の監視から15分以上経過したため";
+      notice.append(node("strong", "", reason + "、現在の稼働状況は不明です。"));
     }
-
-    function checking() {
-      state = "checking";
-      header.dataset.monitor = state;
-      notice.textContent = "監視時刻を確認しています…";
-    }
-
-    async function check() {
-      clearTimeout(timer);
-      if (document.hidden) {
-        due = 0;
-        return;
-      }
-      due = undefined;
-      // 問い合わせ中も期限までは表示を保ち、期限をまたぐときは正常の帯を隠す。
-      const remaining = previous + expiry - Date.now();
-      if (remaining > 0) deadline = setTimeout(checking, remaining);
-      else checking();
-
-      let sample;
-      try {
-        sample = await sharedStatus(previous);
-      } catch {
-        // 通信障害や API の制限時も、古い正常表示を残さない。
-        sample = { timestamp: NaN, at: Date.now() };
-      }
-      clearTimeout(deadline);
-      if (notice.isConnected) display(sample);
-    }
-
-    // バックグラウンドでタイマーが止まっていても、復帰時に期限を確認する。
-    function resume() {
-      if (!document.hidden && due <= Date.now()) check();
-    }
-    document.addEventListener("visibilitychange", resume);
-    check();
-    return {
-      attach(next) {
-        if (notice.parentElement === next) return;
-        next.dataset.monitor = state;
-        header = next;
-        header.append(notice);
-      },
-      stop() {
-        clearTimeout(timer);
-        clearTimeout(deadline);
-        document.removeEventListener("visibilitychange", resume);
-        notice.remove();
-      },
-    };
+    const head = node("header", "", node("h1", "", title));
+    if (location.pathname === "/") {
+      head.append(
+        node(
+          "p",
+          "lead",
+          "p5stage の本体・実行環境・依存するサービスを外から監視しています。障害は ",
+          link(github + "/issues", "Issue"),
+          " に記録されます。",
+        ),
+      );
+    } else head.append(link("/", "← 稼働状況へ戻る"));
+    head.append(notice);
+    head.dataset.monitor = fresh ? "fresh" : "unknown";
+    return head;
   }
 
-  // Sapper は初期描画で見出しを作り直す。トップを離れるまでは同じ監視結果を使う。
-  let active;
-  function mount() {
-    const header = document.querySelector("main > header > .lead")?.parentElement;
-    if (header) {
-      active ??= monitor(header);
-      active.attach(header);
-    } else {
-      active?.stop();
-      active = undefined;
-    }
+  function graph(site) {
+    const img = node("img", "trend");
+    img.alt = "";
+    const suffix = period[2] ? "-" + period[2] : "";
+    img.src = `${raw}/master/graphs/${site.slug}/response-time${suffix}.png`;
+    return img;
   }
-  new MutationObserver(mount).observe(document.documentElement, { childList: true, subtree: true });
-  mount();
+  function metrics(site) {
+    const key = period[0];
+    return node(
+      "div",
+      "metrics",
+      "稼働率 ",
+      node("span", "data", site["uptime" + key] ?? "—"),
+      " 平均応答 ",
+      node("span", "data", (site["time" + key] ?? "—") + " ms"),
+    );
+  }
+  function chooser(title) {
+    const form = node("form", "f r");
+    form.setAttribute("aria-label", "集計期間");
+    for (const option of periods) {
+      const input = node("input");
+      input.name = "period";
+      input.type = "radio";
+      input.id = "period-" + option[2];
+      input.checked = option === period;
+      const label = node("label", "", option[1]);
+      label.htmlFor = input.id;
+      input.onchange = () => {
+        period = option;
+        render();
+      };
+      form.append(input, label);
+    }
+    return node("div", "f", node("h2", "", title), form);
+  }
+
+  function issueList(title, issues) {
+    if (!issues.length) return;
+    const section = node("section", "records", node("h2", "", title));
+    for (const issue of issues) {
+      const active = issue.state === "open" && issue.kind === "status";
+      const dates = node("div", "", time(issue.start || issue.created_at));
+      const end = issue.end || issue.closed_at;
+      if (end) dates.append(" 〜 ", time(end));
+      section.append(
+        node(
+          "article",
+          active ? "link down down-active" : "link",
+          node(
+            "div",
+            "f",
+            node("div", "", node("h4", "", issue.title), dates),
+            node("div", "f r", link("/incident/" + issue.number, "記録 #" + issue.number + " →")),
+          ),
+        ),
+      );
+    }
+    root.append(section);
+  }
+
+  function overview(fresh) {
+    const active = data.issues.filter((issue) => issue.kind === "status" && issue.state === "open");
+    const maintenance = data.issues.filter((issue) => issue.kind === "maintenance");
+    if (fresh && !active.length && data.sites.every((site) => site.status === "up"))
+      root.append(node("article", "up", "すべて正常に稼働しています"));
+    issueList(fresh ? "発生中の障害" : "最終確認時の障害", active);
+    issueList(
+      "計画メンテナンス",
+      maintenance.filter((issue) => issue.state === "open"),
+    );
+    root.append(chooser("現在の状況"));
+    const grid = node("section", "live-status");
+    for (const site of data.sites) {
+      const card = node(
+        "article",
+        "graph link " + (fresh ? site.status : "unknown"),
+        graph(site),
+        node("h4", "", link("/history/" + site.slug, site.name)),
+        metrics(site),
+      );
+      grid.append(card);
+    }
+    root.append(grid);
+    issueList(
+      "過去の障害",
+      data.issues.filter((issue) => issue.kind === "status" && issue.state === "closed"),
+    );
+    issueList(
+      "過去の計画メンテナンス",
+      maintenance.filter((issue) => issue.state === "closed"),
+    );
+  }
+
+  function historyView(site, fresh) {
+    const stats = node("dl");
+    const state = { up: "正常", degraded: "低下", down: "障害" };
+    stats.append(
+      node("dt", "", "状態"),
+      node("dd", "", fresh ? state[site.status] : "不明"),
+      node("dt", "", "直近の記録にある応答時間"),
+      node("dd", "", site.responseTime + " ms"),
+    );
+    root.append(
+      node(
+        "section",
+        "",
+        stats,
+        link(github + "/commits/master/history/" + site.slug + ".yml", "GitHub で変更履歴を見る"),
+      ),
+      chooser("応答時間"),
+      node("article", "history-chart", metrics(site), graph(site)),
+    );
+    issueList(
+      "障害とメンテナンスの記録",
+      data.issues.filter((issue) => issue.sites.includes(site.slug)),
+    );
+  }
+
+  // Issue の本文は信頼しない。自動生成されたコミット参照だけを短くし、文字列として表示する。
+  function message(body) {
+    return node(
+      "p",
+      "message",
+      body.replace(/\[([^\]]+)\]\(https:\/\/github\.com\/[^)]+\)/g, "$1").replace(/\*\*|`/g, ""),
+    );
+  }
+  function incidentView(issue) {
+    const section = node("section", "", node("h2", "", issue.title));
+    const dates = node("dl");
+    const label =
+      issue.kind === "maintenance"
+        ? issue.state === "open"
+          ? "予定・実施中"
+          : "完了"
+        : issue.state === "open"
+          ? "発生中"
+          : "解決済み";
+    dates.append(node("dt", "", "記録の状態"), node("dd", "", label));
+    dates.append(
+      node("dt", "", issue.start ? "開始予定" : "発生"),
+      node("dd", "", time(issue.start || issue.created_at)),
+    );
+    if (issue.end || issue.closed_at)
+      dates.append(
+        node("dt", "", issue.end ? "終了予定" : "解決"),
+        node("dd", "", time(issue.end || issue.closed_at)),
+      );
+    section.append(
+      dates,
+      message(issue.body),
+      link(github + "/issues/" + issue.number, "GitHub で見る・通知を受け取る"),
+    );
+    for (const comment of issue.comments) {
+      section.append(
+        node(
+          "article",
+          "comment",
+          node("h3", "", time(comment.created_at), " · ", comment.author || "GitHub"),
+          message(comment.body),
+        ),
+      );
+    }
+    root.append(section);
+  }
+
+  function render() {
+    if (!data && !failed) return;
+    const fresh = !failed && Date.parse(data?.checkedAt) + expiry > Date.now();
+    const path = location.pathname.replace(/\/$/, "");
+    const site = data?.sites.find((site) => path === "/history/" + site.slug);
+    const issue = data?.issues.find((issue) => path === "/incident/" + issue.number);
+    const title =
+      site?.name ||
+      (issue
+        ? (issue.kind === "maintenance" ? "計画メンテナンス" : "障害") +
+          " #" +
+          issue.number +
+          " の詳細"
+        : "p5stage の稼働状況");
+    const focus = document.activeElement?.id;
+    document.title = path ? title + " · p5stage status" : title;
+    root.replaceChildren(header(title, fresh));
+    if (!data) root.append(link(github + "/issues", "GitHub で記録を確認する"));
+    else if (!path) overview(fresh);
+    else if (site) historyView(site, fresh);
+    else if (issue) incidentView(issue);
+    else root.append(node("p", "", "該当する記録がありません。"));
+    if (focus) document.getElementById(focus)?.focus({ preventScroll: true });
+  }
+
+  async function update() {
+    if (loading || document.hidden) return;
+    loading = true;
+    clearTimeout(refreshTimer);
+    try {
+      // 同じ3分間は全閲覧者で同じ URL を利用する。古いデータで時刻を巻き戻さない。
+      const bucket = Math.floor(Date.now() / interval);
+      const response = await fetch(`${raw}/status-data/status.json?v=${bucket}`, {
+        signal: AbortSignal.timeout(10000),
+        credentials: "omit",
+        redirect: "error",
+      });
+      if (!response.ok) throw new Error("Static data unavailable");
+      const next = await response.json();
+      if (!valid(next) || Date.parse(next.checkedAt) < Date.parse(data?.checkedAt))
+        throw new Error("Invalid snapshot");
+      data = next;
+      failed = false;
+    } catch {
+      failed = true;
+    }
+    loading = false;
+    due = Date.now() + interval;
+    refreshTimer = setTimeout(update, interval);
+    clearTimeout(expiryTimer);
+    const remaining = Date.parse(data?.checkedAt) + expiry - Date.now();
+    if (remaining > 0) expiryTimer = setTimeout(render, remaining);
+    render();
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) {
+      render();
+      if (Date.now() >= due) update();
+    }
+  });
+  document.addEventListener("click", (event) => {
+    const a = event.target.closest("a");
+    if (
+      !a ||
+      a.origin !== location.origin ||
+      event.button !== 0 ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
+    event.preventDefault();
+    history.pushState(null, "", a.href);
+    render();
+    window.scrollTo(0, 0);
+  });
+  window.addEventListener("popstate", render);
+  update();
 })();

@@ -1,18 +1,51 @@
-<!DOCTYPE html> <html lang=en> <head> <meta charset=utf-8> <meta content="width=device-width,initial-scale=1" name=viewport> <meta content=#333333 name=theme-color> <base href=/ > <link href=manifest.json rel=manifest crossorigin=use-credentials> <script>__SAPPER__={baseUrl:"",preloaded:[void 0]};if('serviceWorker' in navigator)navigator.serviceWorker.register('/service-worker.js');(function(){try{eval("async function x(){}");var main="/client/client.5e0e537e.js"}catch(e){main="/client/legacy/client.340e2d0b.js"};var s=document.createElement("script");try{new Function("if(0)import('')")();s.src=main;s.type="module";s.crossOrigin="use-credentials";}catch(e){s.src="/client/shimport@2.0.5.js";s.setAttribute("data-main",main);}document.head.appendChild(s);}());</script> <link href=client/client-31a52aa5.css rel=stylesheet><link href=client/createOctokit-a85f76c7.css rel=stylesheet><link href=client/index-b0b6455a.css rel=stylesheet> <link href=https://status.p5stage.org/p5stage-tokens.css rel=stylesheet><link href=https://status.p5stage.org/global.css rel=stylesheet><link href=https://status.p5stage.org/logo-mark.svg rel=icon type=image/svg><link href=https://status.p5stage.org/logo-mark.svg rel=icon type=image/png><script async defer src=https://status.p5stage.org/monitor.js></script><link href=https://status.p5stage.org/fonts/m-plus-u.css rel=stylesheet><link href=https://status.p5stage.org/fonts/m-plus-1-code.css rel=stylesheet><link href=https://status.p5stage.org/p5stage-theme.css rel=stylesheet> <link href=/client/client.5e0e537e.js rel=modulepreload as=script crossorigin=use-credentials><link href=/client/client-31a52aa5.css rel=preload as=style><link href=/client/index.a4d6881c.js rel=modulepreload as=script crossorigin=use-credentials><link href=/client/createOctokit.87b9cdad.js rel=modulepreload as=script crossorigin=use-credentials><link href=/client/inject_styles.803b7e80.js rel=modulepreload as=script crossorigin=use-credentials><link href=/client/createOctokit-a85f76c7.css rel=preload as=style><link href=/client/index-b0b6455a.css rel=preload as=style></head> <body> <div id=sapper> <nav class=svelte-a08hsz><div class="svelte-a08hsz container"><div><a href=https://status.p5stage.org class="svelte-a08hsz logo"><img alt="" class=svelte-a08hsz src=https://status.p5stage.org/logo-mark.svg> <div>p5stage status</div></a></div> <ul class=svelte-a08hsz><li><a href=/ class=svelte-a08hsz target=_self>稼働状況</a> <li><a href=https://p5stage.org/ class=svelte-a08hsz target=_self>p5stage</a> <li><a href=https://github.com/shinyaoguri/p5stage-status class=svelte-a08hsz target=_self>GitHub</a> </li> </ul></div> </nav> <main class=container></main> <footer class=svelte-jbr799><p><a href=https://p5stage.org/ >p5stage</a> の稼働状況 · <a href=https://github.com/shinyaoguri/p5stage-status>ソースコード</a> · <a href=https://upptime.js.org>Upptime</a> で動いています</p> </footer></div> <script> try {
-        if (typeof window !== "undefined" && window.navigator && navigator.serviceWorker) {
-          navigator.serviceWorker.getRegistrations().then(function (registrations) {
-            for (let registration of registrations) {
-              registration.unregister();
-            }
-          });
-        }
-        if (typeof window !== "undefined" && "caches" in window) {
-          caches.keys().then(function (keyList) {
-            return Promise.all(
-              keyList.map(function (key) {
-                return caches.delete(key);
-              })
-            );
-          });
-        }
-      } catch (error) {} </script> 
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; connect-src https://raw.githubusercontent.com; img-src 'self' https://raw.githubusercontent.com; object-src 'none'; base-uri 'none'"
+    />
+    <title>p5stage の稼働状況</title>
+    <link rel="icon" href="/logo-mark.svg" />
+    <link rel="stylesheet" href="/p5stage-tokens.css" />
+    <link rel="stylesheet" href="/global.css" />
+    <link rel="stylesheet" href="/fonts/m-plus-u.css" />
+    <link rel="stylesheet" href="/fonts/m-plus-1-code.css" />
+    <link rel="stylesheet" href="/p5stage-theme.css?v=static1" />
+    <script defer src="/monitor.js?v=static1"></script>
+  </head>
+  <body>
+    <nav aria-label="メイン">
+      <div class="container f">
+        <a class="logo f" href="/" aria-label="p5stage status"
+          ><img src="/logo-mark.svg" alt="" />
+          <div>p5stage status</div></a
+        >
+        <ul class="f">
+          <li><a href="/" aria-current="page">稼働状況</a></li>
+          <li><a href="https://p5stage.org/">p5stage</a></li>
+          <li><a href="https://github.com/shinyaoguri/p5stage-status">GitHub</a></li>
+        </ul>
+      </div>
+    </nav>
+    <main id="status-root" class="container">
+      <header>
+        <h1>p5stage の稼働状況</h1>
+        <p class="lead">監視結果を読み込んでいます…</p>
+      </header>
+      <noscript
+        >表示には JavaScript が必要です。<a
+          href="https://github.com/shinyaoguri/p5stage-status/issues"
+          >障害記録を確認する</a
+        ></noscript
+      >
+    </main>
+    <footer>
+      <a href="https://p5stage.org/">p5stage</a> の稼働状況 ·
+      <a href="https://github.com/shinyaoguri/p5stage-status">ソースコード</a> ·
+      <a href="https://upptime.js.org/">Upptime</a> で監視しています
+    </footer>
+  </body>
+</html>
