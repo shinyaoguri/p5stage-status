@@ -11,10 +11,49 @@ sites:
   - name: p5stage (依存の確認)
     slug: p5stage-health
     url: https://p5stage.org/api/health
-  # 実行 iframe の配信元。本体と別オリジン・別 Worker
+    expectedStatusCodes: [200]
+    __dangerous__body_down_if_text_missing: '"status":"ok"'
+  - name: エディタ
+    slug: editor
+    url: https://p5stage.org/edit
+    expectedStatusCodes: [200]
+    __dangerous__body_down_if_text_missing: 'id="editor"'
+  # 案内ページではなく実行 iframe を確認する。a 26 文字は監視用の固定の鍵。
   - name: 実行環境 (preview)
     slug: preview
-    url: https://preview.p5stage.org/
+    url: https://preview.p5stage.org/runner/
+    expectedStatusCodes: [200]
+    __dangerous__body_down_if_text_missing: 'name="p5stage-web-origin" content="https://p5stage.org"'
+  - name: 作品別の実行環境
+    slug: sketch-runner
+    url: https://s-aaaaaaaaaaaaaaaaaaaaaaaaaa.p5stage.org/runner/
+    expectedStatusCodes: [200]
+    __dangerous__body_down_if_text_missing: 'name="p5stage-web-origin" content="https://p5stage.org"'
+  - name: ファイル配信 (Service Worker)
+    slug: runner-sw
+    url: https://preview.p5stage.org/runner/sw.js
+    expectedStatusCodes: [200]
+    __dangerous__body_down_if_text_missing: 'skipWaiting'
+  - name: 画像配信
+    slug: assets
+    url: https://assets.p5stage.org/a/8663ea37723367df90f2e5eb5bbc3b8c662713ab34829940578630604d508cc0/probe.png
+    expectedStatusCodes: [200]
+  # p5stage の packages/shared/package.json で指定する既定版。
+  - name: p5.js (jsDelivr)
+    slug: p5js
+    url: https://cdn.jsdelivr.net/npm/p5@2.4.0/lib/p5.min.js
+    expectedStatusCodes: [200]
+    __dangerous__body_down_if_text_missing: 'p5.js v2.4.0'
+  - name: cast
+    slug: cast
+    url: https://cast.p5stage.org/
+    expectedStatusCodes: [200]
+    __dangerous__body_down_if_text_missing: 'id="cast-home"'
+  - name: cast の実行環境
+    slug: cast-runner
+    url: https://c-aaaaaaaaaaaaaaaaaaaaaaaaaa.p5stage.org/runner/
+    expectedStatusCodes: [200]
+    __dangerous__body_down_if_text_missing: 'name="p5stage-web-origin" content="https://cast.p5stage.org"'
   # 外部の依存。GitHub の API は叩かず、公開ステータスだけを見る
   - name: GitHub
     slug: github
