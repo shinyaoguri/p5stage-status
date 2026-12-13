@@ -61,6 +61,8 @@
     let browserDeadline = 0;
 
     let browserLimit;
+    let lastFailure;
+    let blockedIssue;
     function checkingBrowser() {
       browserState = header.dataset.browser = "checking";
       browser.textContent = "ブラウザでの動作を確認しています…";
@@ -86,6 +88,17 @@
         if (latest <= Date.now()) {
           timestamp = latest;
           result = run.conclusion;
+          if (result === "failure" && latest + browserExpiry > Date.now()) {
+            // 失敗した実行ごとに一度だけ確認し、正常時の API 呼び出しは増やさない。
+            if (run.id !== lastFailure) {
+              const blocked = await read(`${repo}/issues?state=open&labels=monitor-blocked`);
+              blockedIssue = blocked.find(
+                (issue) => issue.user?.login === "github-actions[bot]",
+              )?.number;
+              lastFailure = run.id;
+            }
+            if (blockedIssue) result = "blocked";
+          }
         }
       } catch {
         // 最新の結果を確認できない場合は不明に戻す。
@@ -94,7 +107,7 @@
       if (!notice.isConnected) return;
       browserDeadline = timestamp ? timestamp + browserExpiry : 0;
       browserState =
-        Date.now() < browserDeadline && ["success", "failure"].includes(result)
+        Date.now() < browserDeadline && ["success", "failure", "blocked"].includes(result)
           ? result
           : "unknown";
       header.dataset.browser = browserState;
@@ -108,6 +121,13 @@
           browserState === "failure"
             ? "ブラウザ確認に失敗しました。"
             : "最近の確認結果がないため、ブラウザでの動作は不明です。";
+        if (browserState === "blocked") {
+          warning.textContent = "Cloudflare の確認画面で監視が止まり、ブラウザでの動作は不明です。";
+          const link = document.createElement("a");
+          link.href = `https://github.com/shinyaoguri/p5stage-status/issues/${blockedIssue}`;
+          link.textContent = "確認記録";
+          warning.append(link);
+        }
         browser.append(warning);
       }
       browserDue = Date.now() + 2 * interval;
