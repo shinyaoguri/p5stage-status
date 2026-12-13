@@ -1,0 +1,50 @@
+name: Uptime timer
+
+on:
+  pull_request:
+    paths: [.github/workflows/uptime-timer.yml, scripts/uptime-timer.mjs, tests/uptime-timer.mjs]
+  push:
+    branches: [master]
+    paths: [.github/workflows/uptime-timer.yml, scripts/uptime-timer.mjs]
+  workflow_dispatch:
+  # API 障害などで次の待機を予約できなかった場合の再開用。
+  schedule:
+    - cron: "17 * * * *"
+
+# Upptime の共有グループとは分離し、3 分の待機中に監視やサイト生成を塞がない。
+# 待機中に再開用の実行が来ても、保留は最新の 1 件だけ残る。
+concurrency:
+  group: uptime-timer-${{ github.event.pull_request.number || 'master' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: node --test tests/uptime-timer.mjs
+
+  tick:
+    permissions:
+      contents: read
+      actions: write
+    if: github.ref == 'refs/heads/master' && github.repository == 'shinyaoguri/p5stage-status'
+    environment:
+      name: uptime-delay
+      deployment: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Schedule the next check
+        run: node scripts/uptime-timer.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}

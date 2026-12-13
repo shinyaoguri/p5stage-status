@@ -1,7 +1,7 @@
 # p5stage status
 
 [p5stage](https://p5stage.org/) の外形監視とステータスページ (<https://status.p5stage.org>)。
-[Upptime](https://upptime.js.org) で GitHub Actions の定期実行を 5 分間隔に設定している。実際の間隔は変動し、障害は Issue として開閉される。
+[Upptime](https://upptime.js.org) で監視し、障害は Issue として開閉される。
 方式を選んだ理由と既知の限界は p5stage の [ADR 0050](https://github.com/shinyaoguri/p5stage/blob/main/docs/decisions/0050-status-page-upptime.md)、
 監視対象は [`.upptimerc.yml`](.upptimerc.yml) が正本。
 
@@ -9,6 +9,23 @@
 `apps/web/src/styles/tokens.css` (ADR 0064 / 0067 / 0070) の写しで、[`assets/p5stage-tokens.css`](assets/p5stage-tokens.css) に、
 組み方は [`assets/p5stage-theme.css`](assets/p5stage-theme.css) にある。値を変えるときは p5stage 側が先。
 書体 (M PLUS U / M PLUS 1 Code) は [`scripts/vendor-fonts.sh`](scripts/vendor-fonts.sh) で `assets/fonts/` へ写す (版は p5stage に合わせる)。
+
+## 監視の起動
+
+[Uptime timer](.github/workflows/uptime-timer.yml) が GitHub Environment の
+`uptime-delay` で 3 分待ち、次の待機と [Uptime CI](.github/workflows/uptime.yml) を起動する。
+5 分以内の監視を目標に、起動待ちに約 2 分の余裕を取る。GitHub の混雑や障害で間隔が延びることはある。
+スケジュールだけでは平均約 13 時間半空いたため追加した（#4）。既存の Upptime の定期実行は残す。
+
+- タイマーの同時実行は 1 本。直近 150 秒以内に監視を起動した場合や監視中は追加起動を見送る。
+- 監視の起動に失敗しても次の待機を残す。連鎖が途切れた場合は毎時 17 分の定期実行で再開を試みる。
+- 停止は Actions で Uptime timer を無効にする。再開は有効にした後、Run workflow で master を指定する。
+- 環境を作り直す場合は次のコマンドで待機時間を設定する。待機が短すぎると、連続起動を防ぐために処理を止める。
+  追加のシークレットは不要。起動判定は `node --test tests/uptime-timer.mjs` で検証する。
+
+```sh
+gh api --method PUT repos/shinyaoguri/p5stage-status/environments/uptime-delay -F wait_timer=3
+```
 
 ## 最終確認時刻
 
