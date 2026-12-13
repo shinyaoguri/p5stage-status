@@ -2,7 +2,7 @@ name: Browser check
 on:
   workflow_dispatch:
   push:
-    branches: [master, codex/browser-diagnostics]
+    branches: [master]
     paths: [.github/workflows/browser.yml, scripts/browser-check.cjs, scripts/browser-incident.mjs]
   pull_request:
     paths: [.github/workflows/browser.yml, scripts/browser-*, scripts/probe.png.base64, tests/browser-*, tests/monitor.cjs, assets/monitor.js, assets/p5stage-theme.css]
@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 7
     outputs:
-      result: ${{ steps.probe.outcome }}
+      result: ${{ steps.probe.outputs.result || steps.probe.outcome }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -27,22 +27,25 @@ jobs:
       - name: Install Playwright
         run: |
           npm install --prefix "$RUNNER_TEMP/probe" --no-audit --no-fund --ignore-scripts playwright@1.65.2
-          "$RUNNER_TEMP/probe/node_modules/.bin/playwright" install --no-shell chromium
+          "$RUNNER_TEMP/probe/node_modules/.bin/playwright" install --only-shell chromium
           echo "NODE_PATH=$RUNNER_TEMP/probe/node_modules" >> "$GITHUB_ENV"
       - if: github.event_name == 'pull_request'
         run: node --test tests/browser-*.mjs tests/monitor.cjs
-      - if: github.ref == 'refs/heads/codex/browser-diagnostics'
-        run: xvfb-run -a timeout 100 node scripts/browser-check.cjs
       - name: Check production with one retry
         if: github.ref == 'refs/heads/master' && github.repository == 'shinyaoguri/p5stage-status'
         id: probe
-        run: timeout 100 node scripts/browser-check.cjs || timeout 100 node scripts/browser-check.cjs
+        run: |
+          timeout 100 node scripts/browser-check.cjs && exit 0
+          timeout 100 node scripts/browser-check.cjs && exit 0
+          code=$?
+          if [ "$code" = 2 ]; then echo "result=blocked" >> "$GITHUB_OUTPUT"; fi
+          exit "$code"
 
   incident:
     needs: check
     if: >-
       !cancelled() && github.ref == 'refs/heads/master' && github.repository == 'shinyaoguri/p5stage-status' &&
-      (needs.check.outputs.result == 'success' || needs.check.outputs.result == 'failure')
+      contains(fromJSON('["success","failure","blocked"]'), needs.check.outputs.result)
     permissions:
       contents: read
       issues: write

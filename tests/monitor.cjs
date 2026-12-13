@@ -43,6 +43,9 @@ async function openPage(t, response, browserResult = () => success(start - minut
     assert.equal(url.searchParams.get("branch"), "master");
     return route.fulfill(browserResult());
   });
+  await page.route("**/issues?state=open&labels=monitor-blocked", (route) =>
+    route.fulfill({ json: [{ number: 15, user: { login: "github-actions[bot]" } }] }),
+  );
   await page.route("**/p5stage-theme.css", (route) =>
     route.fulfill({ path: "assets/p5stage-theme.css" }),
   );
@@ -223,4 +226,21 @@ test("ブラウザ履歴の欠落やキャンセルでは全体の正常を表�
     await page.getByText(/ブラウザでの動作は不明/).waitFor();
     assert.equal(await page.locator("main > article.up").isVisible(), false);
   }
+});
+
+test("確認画面で監視できなかったときはサイト障害と区別して記録に案内する", async (t) => {
+  const result = success(start);
+  Object.assign(result.json.workflow_runs[0], { id: 100, conclusion: "failure" });
+  const page = await openPage(
+    t,
+    () => success(start),
+    () => result,
+  );
+  await page.getByText(/Cloudflare の確認画面/).waitFor();
+  assert.equal(await page.locator("main > article.up").isVisible(), false);
+  assert.equal(
+    await page.locator(".browser-check a").getAttribute("href"),
+    "https://github.com/shinyaoguri/p5stage-status/issues/15",
+  );
+  assert.equal(await page.locator(".http-check time").isVisible(), true);
 });
