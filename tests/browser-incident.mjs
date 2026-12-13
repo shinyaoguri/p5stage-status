@@ -7,7 +7,7 @@ test("障害が続いても起票は一度だけで、復旧したら該当の I
   const writes = [];
   async function api(path, body) {
     if (!body) {
-      assert.match(path, /labels=status/);
+      assert.match(path, /creator=github-actions/);
       return issues;
     }
     writes.push([path, body]);
@@ -36,4 +36,28 @@ test("準備失敗やキャンセルを復旧として扱わない", async () =>
   for (const result of ["", "skipped", "cancelled"]) {
     await report(() => assert.fail(), result, "run");
   }
+});
+
+test("確認画面のために測定できないときは通常の失敗と区別し、同じ記録を更新する", async () => {
+  let issue;
+  let writes = 0;
+  async function api(path, body) {
+    if (!body) return issue ? [issue] : [];
+    writes++;
+    if (issue) assert.equal(path, "issues/15");
+    issue = { ...issue, ...body, number: 15, user: { login: "github-actions[bot]" } };
+  }
+  await report(api, "failure", "run/1");
+  await report(api, "blocked", "run/2");
+  assert.match(issue.title, /確認できません/);
+  assert.deepEqual(issue.labels, ["monitor-blocked"]);
+  assert.match(issue.body, /Cloudflare/);
+  assert.match(issue.body, /run\/1/);
+  await report(api, "blocked", "run/3");
+  assert.equal(writes, 2);
+  await report(api, "failure", "run/4");
+  assert.match(issue.title, /失敗/);
+  assert.deepEqual(issue.labels, ["status"]);
+  await report(api, "success", "run/5");
+  assert.equal(issue.state, "closed");
 });

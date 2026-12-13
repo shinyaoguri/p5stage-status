@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 7
     outputs:
-      result: ${{ steps.probe.outcome }}
+      result: ${{ steps.probe.outputs.result || steps.probe.outcome }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -34,13 +34,18 @@ jobs:
       - name: Check production with one retry
         if: github.ref == 'refs/heads/master' && github.repository == 'shinyaoguri/p5stage-status'
         id: probe
-        run: timeout 100 node scripts/browser-check.cjs || timeout 100 node scripts/browser-check.cjs
+        run: |
+          timeout 100 node scripts/browser-check.cjs && exit 0
+          timeout 100 node scripts/browser-check.cjs && exit 0
+          code=$?
+          if [ "$code" = 2 ]; then echo "result=blocked" >> "$GITHUB_OUTPUT"; fi
+          exit "$code"
 
   incident:
     needs: check
     if: >-
       !cancelled() && github.ref == 'refs/heads/master' && github.repository == 'shinyaoguri/p5stage-status' &&
-      (needs.check.outputs.result == 'success' || needs.check.outputs.result == 'failure')
+      contains(fromJSON('["success","failure","blocked"]'), needs.check.outputs.result)
     permissions:
       contents: read
       issues: write
