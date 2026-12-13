@@ -5,20 +5,27 @@ import { tick } from "../scripts/uptime-timer.mjs";
 const now = Date.parse("2026-12-12T12:00:00Z");
 const ago = (seconds) => new Date(now - seconds * 1000).toISOString();
 
-function fixture({ elapsed = 180, last = 300, status = "completed", fail = false } = {}) {
+function fixture({
+  elapsed = 180,
+  last = 300,
+  status = "completed",
+  fail = false,
+  timerFail = false,
+  number = 54,
+  event = "workflow_dispatch",
+} = {}) {
   const sent = [];
-  const timers = [];
   async function api(path, body) {
-    if (path === "runs/123") return { created_at: ago(elapsed) };
+    if (path === "runs/123") return { created_at: ago(elapsed), run_number: number, event };
     if (path === "workflows/uptime.yml/runs?branch=master&per_page=1") {
       return { workflow_runs: [{ created_at: ago(last), status }] };
     }
-    if (path === next) timers.push(body);
-    else assert.deepEqual(body, { ref: "master" });
+    assert.deepEqual(body, { ref: "master" });
     sent.push(path);
+    if (timerFail && path === next) throw new Error("422");
     if (fail && path === "workflows/uptime.yml/dispatches") throw new Error("503");
   }
-  return { run: (due) => tick(api, "123", now, due), sent, timers };
+  return { run: () => tick(api, "123", now), sent };
 }
 
 const next = "workflows/uptime-timer.yml/dispatches";
@@ -50,18 +57,17 @@ test("監視の起動に失敗しても次の待機は残し、失敗を報告�
   assert.deepEqual(sent, [next, uptime]);
 });
 
-test("詳細確認は初回と15分の期限でだけ行い、次回の時刻を既存の起動指示で引き継ぐ", async () => {
-  for (const [due, expected] of [
-    [0, true],
-    [now + 1, false],
-    [now, true],
-    [now - 1, true],
-  ]) {
-    const { run, timers, sent } = fixture({ status: "in_progress" });
-    assert.equal(await run(due), expected);
+test("5回ごとと監視設定の push 時に詳細確認する", async () => {
+  for (const number of [54, 55, 56, 57, 58, 59, 60]) {
+    const { run, sent } = fixture({ number, status: "in_progress" });
+    assert.equal(await run(), number === 55 || number === 60);
     assert.deepEqual(sent, [next]);
-    assert.deepEqual(timers, [
-      { ref: "master", inputs: { detail_after: expected ? now + 900_000 : due } },
-    ]);
   }
+  assert.equal(await fixture({ event: "push" }).run(), true);
+});
+
+test("次の予約が422でも今回の監視は起動し、予約エラーは隠さない", async () => {
+  const { run, sent } = fixture({ timerFail: true });
+  await assert.rejects(run, /422/);
+  assert.deepEqual(sent, [next, uptime]);
 });
