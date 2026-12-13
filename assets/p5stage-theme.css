@@ -1,9 +1,8 @@
 /*
  * ステータスページを p5stage (https://p5stage.org) のデザインシステムに揃えるテーマ。
  *
- * `.upptimerc.yml` の `status-website.links` から読む。トークンは p5stage-tokens.css
- * (`themeUrl`) にある。`themeUrl` は Upptime の global.css より前に読まれ、同じ強さの
- * 規則が global.css に負けるので、規則はこちらに分けて global.css の後で読ませる。
+ * assets/index.html と assets/404.html で配色・文字のトークン、Upptime の global.css、
+ * このテーマの順に読み込む。
  *
  * p5stage の見本帳は https://p5stage.org/design。
  * 守っている約束:
@@ -272,16 +271,12 @@ article.degraded {
 
 /* 「すべて正常に稼働しています」の帯。ページの要所なので四隅に十字を打つ
    (枠のある箱では十字の中心を線の中心に置く — ADR 0064 追記「枠と十字の描き方」)。
-   Upptime は文言の前に絵文字 (✅) を書き込むので、それを伏せて四角い印に置き換える */
+   四角い印は状態の色に合わせる。 */
 main > article.up {
-  padding: calc(var(--unit) * 2.5) calc(var(--unit) * 3)
-    calc(var(--unit) * 2.5) calc(var(--unit) * 5);
+  padding: calc(var(--unit) * 2.5) calc(var(--unit) * 3) calc(var(--unit) * 2.5)
+    calc(var(--unit) * 5);
   font-size: 1.0625rem;
   font-weight: 700;
-}
-
-main > article.up::first-letter {
-  font-size: 0;
 }
 
 main > article.up::before {
@@ -421,21 +416,9 @@ main > section > article + article {
   margin-top: calc(var(--stroke) * -1) !important;
 }
 
-/* 一覧のカードはグラフを自分の背景に敷くので、Upptime の `article .graph`
-   (子の img 向け) が効かない。疑似要素へ移してグラフの変数を当てる */
+/* 低い不透明度でグラフをマスの背景に敷く。 */
 article.graph {
   isolation: isolate;
-  background-image: none !important;
-}
-
-article.graph::before {
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  background: var(--background) center right / contain no-repeat;
-  opacity: var(--graph-opacity);
-  filter: var(--graph-filter);
-  content: "";
 }
 
 article h4 {
@@ -591,4 +574,81 @@ footer a:hover {
   color: var(--accent);
   text-decoration: underline;
   text-underline-offset: 0.2em;
+}
+
+/* 静的ページで使うナビゲーションとグラフ */
+nav {
+  background: var(--bg);
+}
+nav ul {
+  display: flex;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+nav a {
+  text-decoration: none;
+}
+nav .container {
+  flex-wrap: nowrap;
+}
+form.r input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+form.r input:focus-visible + label {
+  outline: var(--focus-width) solid var(--accent);
+}
+main > .f {
+  gap: var(--unit);
+}
+article.graph .trend {
+  position: absolute;
+  z-index: -1;
+  right: 0;
+  top: 0;
+  height: 100%;
+  max-width: 100%;
+  opacity: var(--graph-opacity);
+  filter: var(--graph-filter);
+}
+.history-chart .trend {
+  display: block;
+  width: 100%;
+  margin-top: calc(2 * var(--unit));
+}
+.metrics .data {
+  white-space: nowrap;
+}
+main {
+  overflow-wrap: anywhere;
+}
+.message {
+  white-space: pre-wrap;
+}
+.comment {
+  margin-top: calc(3 * var(--unit));
+}
+.comment h3 {
+  margin-top: 0;
+}
+.records .f {
+  gap: var(--unit);
+}
+@media (width < 30rem) {
+  nav .container,
+  main.container {
+    padding-inline: 1rem;
+  }
+  form.r {
+    gap: 4px;
+  }
+  form.r label {
+    padding-inline: 8px;
+  }
+  .monitor time {
+    margin-left: 0;
+  }
 }
