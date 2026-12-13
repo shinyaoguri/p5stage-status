@@ -15,11 +15,6 @@ on:
     branches: [master]
     paths: [.github/workflows/uptime-timer.yml, scripts/uptime-timer.mjs]
   workflow_dispatch:
-    inputs:
-      detail_after:
-        description: 配信内容を次に確認する時刻 (Unix ミリ秒)
-        type: number
-        default: 0
   # API 障害などで次の待機を予約できなかった場合の再開用。
   schedule:
     - cron: "17 * * * *"
@@ -70,7 +65,6 @@ jobs:
         run: node scripts/uptime-timer.mjs
         env:
           GH_TOKEN: ${{ github.token }}
-          DETAIL_AFTER: ${{ inputs.detail_after || 0 }}
       - name: Check delivery and public APIs
         id: detail
         if: steps.schedule.outputs.due == 'true'
