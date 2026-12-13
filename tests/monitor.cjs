@@ -18,32 +18,37 @@ const home = `
   <section><article class="down-active">障害記録</article></section>
   <section class="live-status"><article class="up"><h4>p5stage</h4></article></section>`;
 
-async function openPage(t, response) {
-  const page = await browser.newPage({ viewport: { width: 375, height: 800 }, timezoneId: "UTC" });
-  t.after(() => page.close());
+async function openPage(t, response, setup) {
+  const context = await browser.newContext({
+    viewport: { width: 375, height: 800 },
+    timezoneId: "UTC",
+  });
+  const page = await context.newPage();
+  t.after(() => context.close());
   page.setDefaultTimeout(2000);
   await page.clock.install({ time: start - 1000 });
   await page.clock.pauseAt(start);
-  await page.route("https://status.p5stage.org/", (route) =>
+  await context.route("https://status.p5stage.org/", (route) =>
     route.fulfill({
       contentType: "text/html; charset=utf-8",
       body: `<link rel="stylesheet" href="/p5stage-theme.css">
       <main>${home}</main><script src="/monitor.js"></script>`,
     }),
   );
-  await page.route("**/actions/workflows/browser.yml/runs?**", (route) =>
+  await context.route("**/actions/workflows/browser.yml/runs?**", (route) =>
     route.fulfill({ status: 404 }),
   );
-  await page.route("**/actions/workflows/uptime.yml/runs?**", (route) => {
+  await context.route("**/actions/workflows/uptime.yml/runs?**", (route) => {
     const url = new URL(route.request().url());
     assert.equal(url.searchParams.get("status"), "success");
     assert.equal(url.searchParams.get("branch"), "master");
     return route.fulfill(response());
   });
-  await page.route("**/p5stage-theme.css", (route) =>
+  await context.route("**/p5stage-theme.css", (route) =>
     route.fulfill({ path: "assets/p5stage-theme.css" }),
   );
-  await page.route("**/monitor.js", (route) => route.fulfill({ path: "assets/monitor.js" }));
+  await context.route("**/monitor.js", (route) => route.fulfill({ path: "assets/monitor.js" }));
+  if (setup) await setup(page);
   await page.goto("https://status.p5stage.org/");
   return page;
 }
@@ -105,6 +110,7 @@ test("履歴からトップへ戻っても表示は 1 つで再判定される",
   await page.locator("main").evaluate((el) => {
     el.innerHTML = "<h1>履歴</h1>";
   });
+  await page.clock.fastForward(3 * minute);
   result = { status: 500 };
   await page.locator("main").evaluate((el, html) => {
     el.innerHTML = html;
@@ -184,4 +190,135 @@ test("稼働表示は Uptime CI だけを読み、廃止した監視に依存し
   assert.equal(await page.locator("main > article.up").isVisible(), true);
   assert.doesNotMatch(await page.locator(".monitor").innerText(), /ブラウザ/);
   assert.equal((await page.requests()).filter((r) => r.url().includes("/browser.yml/")).length, 0);
+});
+
+const sharedKey = "p5stage-monitor-v1";
+async function anotherTab(page) {
+  const tab = await page.context().newPage();
+  tab.setDefaultTimeout(3000);
+  await tab.goto(page.url());
+  await tab.locator(".monitor time").waitFor();
+  return tab;
+}
+
+test("再読み込みと履歴からの復帰で期限を延ばさず、同時更新を1回にまとめる", async (t) => {
+  let runs = 0,
+    issues = 0,
+    at = start;
+  const page = await openPage(t, () => {
+    runs++;
+    return success(at);
+  });
+  await page.locator("time").waitFor();
+  await page.context().route("**/issues?**", (route) => {
+    issues++;
+    return route.fulfill({ json: [] });
+  });
+  await page.clock.fastForward(2 * minute);
+  await page.reload();
+  await page.locator("time").waitFor();
+  await page.locator("main").evaluate((el) => el.replaceChildren());
+  await page.locator("main").evaluate((el, html) => {
+    el.innerHTML = html;
+  }, home);
+  await page.locator("time").waitFor();
+  const tab = await anotherTab(page);
+  assert.equal(runs, 1);
+  at += 3 * minute;
+  await page.clock.fastForward(minute);
+  await Promise.all([page, tab].map((p) => p.getByText("2026/12/13 08:58 JST").waitFor()));
+  assert.deepEqual([runs, issues], [2, 1]);
+  // 1時間分。Upptime 本体の初回4件はこのスクリプトの外で取得する。
+  for (let i = 2; i < 20; i++) {
+    at += 3 * minute;
+    await page.clock.fastForward(3 * minute);
+    const selector = `time[datetime="${new Date(at).toISOString()}"]`;
+    await Promise.all([page, tab].map((p) => p.locator(selector).waitFor()));
+  }
+  assert.deepEqual([runs, issues], [20, 19]);
+});
+
+test("共有した障害番号はタブごとの表示と比較し、障害と復旧時だけ読み直す", async (t) => {
+  let at = start,
+    issues = 0,
+    runs = 0;
+  const page = await openPage(t, () => {
+    runs++;
+    return success(at);
+  });
+  await page.locator("time").waitFor();
+  const tab = await anotherTab(page);
+  const tabs = [page, tab];
+  let open = [{ number: 123, title: "保存しない" }];
+  await page.context().route("**/issues?**", (route) => {
+    issues++;
+    return route.fulfill({ json: open });
+  });
+  for (const n of [1, 2]) {
+    if (n === 2) {
+      open = [];
+      for (const p of tabs)
+        await p.locator(".down-active").evaluate((el) => {
+          el.innerHTML = '<a href="/incident/123">記録</a>';
+        });
+    }
+    at += 3 * minute;
+    await page.evaluate(() => {
+      localStorage.setItem("issues-shinyaoguri-p5stage-status", "stale");
+      localStorage.setItem("closed-issues-shinyaoguri-p5stage-status", "stale");
+    });
+    const loads = tabs.map((p) => p.waitForEvent("load"));
+    await page.clock.fastForward(3 * minute);
+    await Promise.all(loads);
+    await Promise.all(tabs.map((p) => p.locator("time").waitFor()));
+    assert.equal(runs, n + 1);
+    assert.equal(issues, n);
+    const stored = await page.evaluate((key) => localStorage.getItem(key), sharedKey);
+    assert.doesNotMatch(stored, /保存しない/);
+    assert.deepEqual(JSON.parse(stored).open, n === 1 ? [123] : []);
+    assert.deepEqual(await page.evaluate(() => Object.keys(localStorage)), [sharedKey]);
+  }
+});
+
+test("壊れた共有データ、未来の時計、期限切れを信用しない", async (t) => {
+  for (const value of [
+    "{",
+    JSON.stringify({ at: start + minute, timestamp: start, open: null }),
+    JSON.stringify({ at: start, timestamp: start, open: ["invalid"] }),
+    JSON.stringify({ at: start, timestamp: start - 15 * minute, open: [] }),
+  ]) {
+    let calls = 0;
+    const page = await openPage(
+      t,
+      () => {
+        calls++;
+        return { status: 403 };
+      },
+      (p) => p.addInitScript(([key, data]) => localStorage.setItem(key, data), [sharedKey, value]),
+    );
+    await checkUnknown(page);
+    assert.equal(calls, 1);
+  }
+});
+
+test("保存とロックを使えない環境でも直接確認し、失敗後に正常表示を残さない", async (t) => {
+  let result = success(start);
+  const page = await openPage(
+    t,
+    () => result,
+    (p) =>
+      p.addInitScript(() => {
+        Object.defineProperty(window, "localStorage", {
+          get() {
+            throw new Error("denied");
+          },
+        });
+        Object.defineProperty(navigator, "locks", { value: undefined });
+      }),
+  );
+  await page.locator("time").waitFor();
+  assert.equal(await page.locator("main > article.up").isVisible(), true);
+  result = { status: 500 };
+  await page.clock.fastForward(3 * minute);
+  await checkUnknown(page);
 });
