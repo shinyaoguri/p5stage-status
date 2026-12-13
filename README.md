@@ -10,6 +10,17 @@
 組み方は [`assets/p5stage-theme.css`](assets/p5stage-theme.css) にある。値を変えるときは p5stage 側が先。
 書体 (M PLUS U / M PLUS 1 Code) は [`scripts/vendor-fonts.sh`](scripts/vendor-fonts.sh) で `assets/fonts/` へ写す (版は p5stage に合わせる)。
 
+## HTTP で確認する範囲
+
+本体と依存の確認に加え、エディタ、実行用の `/runner/` と Service Worker、作品別と cast 用の実行ホスト、
+cast の入口、画像配信、既定の p5.js の配信を確認する。ランナーでは埋め込み元の設定も照合する。
+作品別・cast 用の鍵は監視専用の固定値で、利用者の作品にはアクセスしない。
+p5.js の版は p5stage の `packages/shared/package.json` の更新に合わせて URL と判定文字列を更新する。
+
+画像は監視専用の 1×1 PNG（69 バイト）。[再作成用のデータ](scripts/probe.png.base64) を
+Base64 デコードし、その SHA-256 をキーに `p5stage-assets/blobs/<sha256>` に `image/png` として置いた。
+アプリケーションの利用者や作品のデータは作らない。設定と画像の整合性は `ruby tests/endpoints.rb` で確認する。
+
 ## 監視の起動
 
 [Uptime timer](.github/workflows/uptime-timer.yml) が GitHub Environment の
