@@ -25,13 +25,82 @@
     return response.json();
   }
 
-  // Upptime は表示時に障害を読む。平常時に毎回ページ全体を読み直すと
-  // 他の集計用の API まで呼び、匿名アクセスの上限を超えやすい。
-  async function incidentsChanged() {
-    const open = await read(`${repo}/issues?state=open&labels=status`);
+  // 同じブラウザの再表示と複数タブで結果を共有する。読み出しで期限は延ばさない。
+  const sharedKey = "p5stage-monitor-v1";
+  function cached() {
+    try {
+      const sample = JSON.parse(localStorage.getItem(sharedKey));
+      const now = Date.now();
+      if (
+        sample &&
+        Number.isSafeInteger(sample.at) &&
+        sample.at <= now &&
+        now < sample.at + interval &&
+        Number.isSafeInteger(sample.timestamp) &&
+        sample.timestamp <= sample.at &&
+        now < sample.timestamp + expiry &&
+        (sample.open === null ||
+          (Array.isArray(sample.open) && sample.open.every(Number.isSafeInteger)))
+      )
+        return sample;
+    } catch {
+      // 保存が許されていない場合や壊れている場合は GitHub に直接問い合わせる。
+    }
+  }
+
+  async function sampleStatus(previous) {
+    let sample = cached();
+    const hit = !!sample;
+    if (!sample) {
+      const {
+        workflow_runs: [run],
+      } = await read(runs);
+      const timestamp = Date.parse(run?.updated_at);
+      const at = Date.now();
+      if (run?.conclusion !== "success" || !(timestamp <= at)) throw new Error("Invalid run");
+      sample = { at, timestamp, open: null };
+    }
+    // 初回の障害一覧は Upptime が読む。新しい時刻を最初に読んだのが
+    // 新規タブでも、表示中のタブが障害番号を補えるようにする。
+    const now = Date.now();
+    if (
+      sample.open === null &&
+      previous !== sample.timestamp &&
+      previous + expiry > now &&
+      sample.timestamp + expiry > now
+    ) {
+      const open = await read(`${repo}/issues?state=open&labels=status`);
+      sample.open = open.map((issue) => issue.number);
+      if (!sample.open.every(Number.isSafeInteger)) throw new Error("Invalid issues");
+    } else if (hit) return sample;
+    try {
+      localStorage.setItem(sharedKey, JSON.stringify(sample));
+    } catch {
+      // 容量不足などのときもこのタブでの判定は続ける。
+    }
+    return sample;
+  }
+
+  async function sharedStatus(previous) {
+    // ロック取得後にキャッシュを読むことで、同時更新でも後続が先行の結果を使う。
+    let started = false;
+    try {
+      if (navigator.locks)
+        return await navigator.locks.request(sharedKey, () => {
+          started = true;
+          return sampleStatus(previous);
+        });
+    } catch (error) {
+      // ロック自体が使えない場合だけ直接実行し、API の失敗を再試行しない。
+      if (started) throw error;
+    }
+    return sampleStatus(previous);
+  }
+
+  function incidentsChanged(open) {
     const links = document.querySelectorAll("main .down-active a[href*='/incident/']");
     const shown = new Set(Array.from(links, (link) => link.pathname.split("/").pop()));
-    return open.length !== shown.size || open.some((issue) => !shown.has(String(issue.number)));
+    return open.length !== shown.size || open.some((number) => !shown.has(String(number)));
   }
 
   function monitor(header) {
@@ -45,9 +114,21 @@
     let deadline;
     let state;
 
-    function display(timestamp, reload) {
+    function display({ timestamp, at, open }) {
       const fresh = timestamp + expiry > Date.now();
-      if (fresh && reload) {
+      if (
+        fresh &&
+        previous !== undefined &&
+        previous !== timestamp &&
+        (!(previous + expiry > Date.now()) || (open && incidentsChanged(open)))
+      ) {
+        // Upptime の一覧キャッシュが残っている間も、変化した障害を読み直す。
+        try {
+          localStorage.removeItem("issues-shinyaoguri-p5stage-status");
+          localStorage.removeItem("closed-issues-shinyaoguri-p5stage-status");
+        } catch {
+          /* ストレージ無効時にも画面は更新する。 */
+        }
         location.reload();
         return;
       }
@@ -70,7 +151,7 @@
           : "現在の稼働状況は不明です。";
         notice.append(warning);
       }
-      due = Date.now() + interval;
+      due = at + interval;
       if (fresh) due = Math.min(due, timestamp + expiry);
       timer = setTimeout(check, due - Date.now());
     }
@@ -93,24 +174,15 @@
       if (remaining > 0) deadline = setTimeout(checking, remaining);
       else checking();
 
-      let timestamp = NaN;
-      let reload = false;
+      let sample;
       try {
-        const {
-          workflow_runs: [run],
-        } = await read(runs);
-        const latest = Date.parse(run?.updated_at);
-        if (run?.conclusion === "success" && latest <= Date.now()) {
-          if (previous !== undefined && latest !== previous && latest + expiry > Date.now()) {
-            reload = !(remaining > 0) || (await incidentsChanged());
-          }
-          timestamp = latest;
-        }
+        sample = await sharedStatus(previous);
       } catch {
         // 通信障害や API の制限時も、古い正常表示を残さない。
+        sample = { timestamp: NaN, at: Date.now() };
       }
       clearTimeout(deadline);
-      if (notice.isConnected) display(timestamp, reload);
+      if (notice.isConnected) display(sample);
     }
 
     // バックグラウンドでタイマーが止まっていても、復帰時に期限を確認する。
