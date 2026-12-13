@@ -18,18 +18,25 @@ export async function tick(api, runId, now = Date.now()) {
     if (result.status === "rejected") throw result.reason;
   }
   // 3 分待機の約5回に1回。PR や再開用の実行も番号を消費するので間隔は目安。
-  return run.event === "push" || run.run_number % 5 === 0;
+  return { due: run.event === "push" || run.run_number % 5 === 0, checkedAt: results[1].value };
 }
 
 async function startUptime(api, now) {
-  const {
-    workflow_runs: [latest],
-  } = await api("workflows/uptime.yml/runs?branch=master&per_page=1");
+  // 次の監視を起動する前の成功履歴を静的配信にも使う。取得できなければ更新しない。
+  const { workflow_runs: runs } = await api("workflows/uptime.yml/runs?branch=master&per_page=5");
+  const [latest] = runs;
+  const success = runs.find(
+    (run) =>
+      run.status === "completed" &&
+      run.conclusion === "success" &&
+      Date.parse(run.updated_at) <= now,
+  );
   if (latest && (latest.status !== "completed" || now - Date.parse(latest.created_at) < 150_000)) {
     console.log("Uptime CI is already running or was recently triggered.");
-    return;
+  } else {
+    await api("workflows/uptime.yml/dispatches", { ref: "master" });
   }
-  await api("workflows/uptime.yml/dispatches", { ref: "master" });
+  return success?.updated_at;
 }
 
 async function github(path, body) {
@@ -50,6 +57,6 @@ async function github(path, body) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const due = await tick(github, process.env.GITHUB_RUN_ID);
-  appendFileSync(process.env.GITHUB_OUTPUT, `due=${due}\n`);
+  const { due, checkedAt } = await tick(github, process.env.GITHUB_RUN_ID);
+  appendFileSync(process.env.GITHUB_OUTPUT, `due=${due}\nchecked_at=${checkedAt ?? ""}\n`);
 }

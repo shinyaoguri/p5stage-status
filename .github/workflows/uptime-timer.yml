@@ -10,6 +10,8 @@ on:
       - scripts/uptime-timer.mjs
       - scripts/http-check.mjs
       - scripts/probe.png.base64
+      - scripts/status.rb
+      - scripts/publish-status.sh
       - tests/**
   push:
     branches: [master]
@@ -37,6 +39,7 @@ jobs:
         with:
           persist-credentials: false
       - run: ruby tests/endpoints.rb
+      - run: ruby tests/status.rb
       - run: node --test tests/uptime-timer.mjs tests/http-check.mjs
       # PR 内の模擬応答でステータス表示を検査する。本番の定期実行には入れない。
       - name: Test status page
@@ -47,7 +50,7 @@ jobs:
 
   tick:
     permissions:
-      contents: read
+      contents: write
       actions: write
       issues: write
     if: github.ref == 'refs/heads/master' && github.repository == 'shinyaoguri/p5stage-status'
@@ -59,6 +62,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: master
           persist-credentials: false
       - name: Schedule the next check
         id: schedule
@@ -75,3 +79,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RESULT: ${{ steps.detail.outputs.result }}
+      - name: Publish status.json
+        if: steps.schedule.outputs.checked_at != ''
+        run: bash scripts/publish-status.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECKED_AT: ${{ steps.schedule.outputs.checked_at }}
