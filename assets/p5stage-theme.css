@@ -164,7 +164,6 @@ main > header .lead {
 
 /* 監視時刻が確認できるまで、Upptime の正常の帯とサービスの状態を示す印・札は出さない。
    障害の記録と過去の集計値、履歴へのリンクは残す。 */
-main > header:not([data-browser="success"]) ~ article.up,
 main > header:not([data-monitor="fresh"]) ~ article.up,
 main > header:not([data-monitor="fresh"]) ~ .live-status article h4::before,
 main > header:not([data-monitor="fresh"]) ~ .live-status article h4::after {

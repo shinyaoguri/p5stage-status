@@ -5,31 +5,20 @@ import { tick } from "../scripts/uptime-timer.mjs";
 const now = Date.parse("2026-12-12T12:00:00Z");
 const ago = (seconds) => new Date(now - seconds * 1000).toISOString();
 
-function fixture({
-  elapsed = 180,
-  last = 300,
-  status = "completed",
-  fail = false,
-  browserAge = 100,
-  browserStatus = "completed",
-} = {}) {
+function fixture({ elapsed = 180, last = 300, status = "completed", fail = false } = {}) {
   const sent = [];
+  const timers = [];
   async function api(path, body) {
     if (path === "runs/123") return { created_at: ago(elapsed) };
     if (path === "workflows/uptime.yml/runs?branch=master&per_page=1") {
       return { workflow_runs: [{ created_at: ago(last), status }] };
     }
-    if (path === "workflows/browser.yml/runs?branch=master&per_page=1") {
-      return {
-        workflow_runs:
-          browserAge === null ? [] : [{ created_at: ago(browserAge), status: browserStatus }],
-      };
-    }
-    assert.deepEqual(body, { ref: "master" });
+    if (path === next) timers.push(body);
+    else assert.deepEqual(body, { ref: "master" });
     sent.push(path);
     if (fail && path === "workflows/uptime.yml/dispatches") throw new Error("503");
   }
-  return { run: () => tick(api, "123", now), sent };
+  return { run: (due) => tick(api, "123", now, due), sent, timers };
 }
 
 const next = "workflows/uptime-timer.yml/dispatches";
@@ -61,23 +50,18 @@ test("監視の起動に失敗しても次の待機は残し、失敗を報告�
   assert.deepEqual(sent, [next, uptime]);
 });
 
-const browser = "workflows/browser.yml/dispatches";
-test("HTTP が実行中でも 15 分経ったブラウザ監視は起動する", async () => {
-  const { run, sent } = fixture({ status: "in_progress", browserAge: 900 });
-  await run();
-  assert.deepEqual(sent, [next, browser]);
-});
-
-test("ブラウザ監視の直前と実行中は重複起動しない", async () => {
-  for (const params of [{ browserAge: 899 }, { browserAge: 950, browserStatus: "queued" }]) {
-    const { run, sent } = fixture(params);
-    await run();
-    assert.deepEqual(sent, [next, uptime]);
+test("詳細確認は初回と15分の期限でだけ行い、次回の時刻を既存の起動指示で引き継ぐ", async () => {
+  for (const [due, expected] of [
+    [0, true],
+    [now + 1, false],
+    [now, true],
+    [now - 1, true],
+  ]) {
+    const { run, timers, sent } = fixture({ status: "in_progress" });
+    assert.equal(await run(due), expected);
+    assert.deepEqual(sent, [next]);
+    assert.deepEqual(timers, [
+      { ref: "master", inputs: { detail_after: expected ? now + 900_000 : due } },
+    ]);
   }
-});
-
-test("初回起動と片方の API 障害で、もう片方の監視を妨げない", async () => {
-  const { run, sent } = fixture({ browserAge: null, fail: true });
-  await assert.rejects(run, /503/);
-  assert.deepEqual(sent, [next, uptime, browser]);
 });

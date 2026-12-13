@@ -1,6 +1,7 @@
+import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-export async function tick(api, runId, now = Date.now()) {
+export async function tick(api, runId, now = Date.now(), detailAfter = 0) {
   // 存在しない Environment は保護規則なしで自動作成される。待機を確認できない場合は
   // 自分を再起動しない。GitHub とランナーの時計のずれに 10 秒だけ余裕を持たせる。
   const run = await api(`runs/${runId}`);
@@ -9,27 +10,21 @@ export async function tick(api, runId, now = Date.now()) {
   }
 
   // 監視の起動だけが失敗しても次の機会は残す。
-  await api("workflows/uptime-timer.yml/dispatches", { ref: "master" });
-  // 一方の API が失敗しても、もう一方の起動処理は最後まで実行する。
-  const results = await Promise.allSettled([
-    triggerIfDue(api, "uptime", now, 150_000),
-    triggerIfDue(api, "browser", now, 15 * 60_000),
-  ]);
-  for (const result of results) {
-    if (result.status === "rejected") throw result.reason;
-  }
-}
-
-async function triggerIfDue(api, workflow, now, interval) {
-  const path = `workflows/${workflow}.yml`;
+  // 詳細確認の期限も同じ起動指示に載せる。初回・連鎖の再開時はその場で確認する。
+  const due = now >= detailAfter;
+  await api("workflows/uptime-timer.yml/dispatches", {
+    ref: "master",
+    inputs: { detail_after: due ? now + 15 * 60_000 : detailAfter },
+  });
   const {
     workflow_runs: [latest],
-  } = await api(`${path}/runs?branch=master&per_page=1`);
-  if (latest && (latest.status !== "completed" || now - Date.parse(latest.created_at) < interval)) {
-    console.log(`${workflow} is already running or was recently triggered.`);
-    return;
+  } = await api("workflows/uptime.yml/runs?branch=master&per_page=1");
+  if (latest && (latest.status !== "completed" || now - Date.parse(latest.created_at) < 150_000)) {
+    console.log("Uptime CI is already running or was recently triggered.");
+    return due;
   }
-  await api(`${path}/dispatches`, { ref: "master" });
+  await api("workflows/uptime.yml/dispatches", { ref: "master" });
+  return due;
 }
 
 async function github(path, body) {
@@ -50,5 +45,11 @@ async function github(path, body) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await tick(github, process.env.GITHUB_RUN_ID);
+  const due = await tick(
+    github,
+    process.env.GITHUB_RUN_ID,
+    Date.now(),
+    Number(process.env.DETAIL_AFTER || 0),
+  );
+  appendFileSync(process.env.GITHUB_OUTPUT, `due=${due}\n`);
 }

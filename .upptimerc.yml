@@ -6,6 +6,8 @@ sites:
   - name: p5stage
     slug: p5stage
     url: https://p5stage.org/
+    expectedStatusCodes: [200]
+    __dangerous__body_down_if_text_missing: 'id="hero-stage"'
   # D1・R2・Durable Object まで確かめる。1 つでも落ちると 503 を返す
   # 名前の日本語は識別子から落ちるので、履歴の置き場を slug で分ける
   - name: p5stage (依存の確認)
