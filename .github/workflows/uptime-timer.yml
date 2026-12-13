@@ -36,6 +36,8 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Verify HTTP transport on the hosted runner
+        run: env -u GITHUB_OUTPUT node scripts/http-check.mjs
       - run: ruby tests/endpoints.rb
       - run: node --test tests/uptime-timer.mjs tests/http-check.mjs
       # PR 内の模擬応答でステータス表示を検査する。本番の定期実行には入れない。
