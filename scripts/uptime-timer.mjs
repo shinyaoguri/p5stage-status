@@ -10,14 +10,26 @@ export async function tick(api, runId, now = Date.now()) {
 
   // 監視の起動だけが失敗しても次の機会は残す。
   await api("workflows/uptime-timer.yml/dispatches", { ref: "master" });
+  // 一方の API が失敗しても、もう一方の起動処理は最後まで実行する。
+  const results = await Promise.allSettled([
+    triggerIfDue(api, "uptime", now, 150_000),
+    triggerIfDue(api, "browser", now, 15 * 60_000),
+  ]);
+  for (const result of results) {
+    if (result.status === "rejected") throw result.reason;
+  }
+}
+
+async function triggerIfDue(api, workflow, now, interval) {
+  const path = `workflows/${workflow}.yml`;
   const {
     workflow_runs: [latest],
-  } = await api("workflows/uptime.yml/runs?branch=master&per_page=1");
-  if (latest && (latest.status !== "completed" || now - Date.parse(latest.created_at) < 150_000)) {
-    console.log("Uptime CI is already running or was recently triggered.");
+  } = await api(`${path}/runs?branch=master&per_page=1`);
+  if (latest && (latest.status !== "completed" || now - Date.parse(latest.created_at) < interval)) {
+    console.log(`${workflow} is already running or was recently triggered.`);
     return;
   }
-  await api("workflows/uptime.yml/dispatches", { ref: "master" });
+  await api(`${path}/dispatches`, { ref: "master" });
 }
 
 async function github(path, body) {
