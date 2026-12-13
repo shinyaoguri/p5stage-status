@@ -1,7 +1,7 @@
 url: https://www.githubstatus.com/api/v2/status.json
-status: degraded
+status: up
 code: 200
-responseTime: 16
-lastUpdated: 2026-12-13T19:16:40.407Z
+responseTime: 96
+lastUpdated: 2026-12-13T19:32:35.497Z
 startTime: 2026-12-07T08:58:07.812Z
 generator: Upptime <https://github.com/upptime/upptime>
