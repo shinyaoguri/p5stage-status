@@ -44,6 +44,27 @@ module Snapshot
     record
   end
 
+  # 日本時間の暦日ごとに最も悪い観測結果を残す。観測がない日は補完しない。
+  def daily(time, state, previous, incidents)
+    today = time.getlocal("+09:00").to_date
+    first = today - 89
+    days = previous.select { |date, _| date.between?(first.iso8601, today.iso8601) }
+    severity = %w[up degraded down]
+    record = lambda do |date, value|
+      key = date.iso8601
+      days[key] = [days[key], value].compact.max_by { |item| severity.index(item) }
+    end
+    record.call(today, state)
+    # 監視の合間に復旧した障害も反映する。終了時刻は区間に含めない。
+    incidents.each do |issue|
+      start = Time.iso8601(issue.fetch("created_at")).getlocal("+09:00").to_date
+      finish = issue["closed_at"] ? (Time.iso8601(issue["closed_at"]) - 0.001).getlocal("+09:00").to_date : today
+      impact = issue["title"].include?("has degraded performance") ? "degraded" : "down"
+      [start, first].max.upto([finish, today].min) { |date| record.call(date, impact) }
+    end
+    days
+  end
+
   def generate(checked_at, summary, previous, &api)
     time = Time.iso8601(checked_at)
     raise "Refusing an older result" if previous["checkedAt"] && Time.iso8601(previous["checkedAt"]) > time
@@ -66,7 +87,14 @@ module Snapshot
         issue(item, kind, slugs, saved[item["number"]], &api)
       end
     end
-    { "checkedAt"=>time.utc.iso8601, "sites"=>sites, "issues"=>issues.uniq { |item| item["number"] } }
+    issues.uniq! { |item| item["number"] }
+    prior = previous.fetch("sites", []).to_h { |site| [site["slug"], site.fetch("daily", {})] }
+    sites.each do |site|
+      slug = site.fetch("slug")
+      incidents = issues.select { |item| item["kind"] == "status" && item["sites"].include?(slug) }
+      site["daily"] = daily(time, site.fetch("status"), prior.fetch(slug, {}), incidents)
+    end
+    { "checkedAt"=>time.utc.iso8601, "sites"=>sites, "issues"=>issues }
   end
 end
 
