@@ -96,17 +96,8 @@
       notice.append(node("strong", "", reason + "、現在の稼働状況は不明です。"));
     }
     const head = node("header", "", node("h1", "", title));
-    if (location.pathname === "/") {
-      head.append(
-        node(
-          "p",
-          "lead",
-          "p5stage の本体・実行環境・依存するサービスを外から監視しています。障害は ",
-          link(github + "/issues", "Issue"),
-          " に記録されます。",
-        ),
-      );
-    } else head.append(link("/", "← 稼働状況へ戻る"));
+    if (location.pathname === "/") head.className = "overview";
+    else head.append(link("/", "← 稼働状況へ戻る"));
     head.append(notice);
     head.dataset.monitor = fresh ? "fresh" : "unknown";
     return head;
@@ -174,31 +165,132 @@
     root.append(section);
   }
 
+  const labels = { up: "正常", degraded: "低下", down: "障害", unknown: "不明" };
+  const dayFormat = new Intl.DateTimeFormat("ja-JP", {
+    timeZone: "Asia/Tokyo",
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+  });
+
+  function timeline(site, fresh) {
+    const bars = node("div", "days");
+    const slider = node("input");
+    slider.type = "range";
+    slider.id = "day-" + site.slug;
+    slider.min = 0;
+    slider.max = 89;
+    slider.value = 89;
+    slider.setAttribute("aria-label", site.name + " の日別の稼働状況");
+    const output = node("output");
+    output.htmlFor = slider.id;
+    const days = [];
+    // 端末のタイムゾーンにかかわらず、最終確認日の日本時間を右端にする。
+    const end = Date.parse(data.checkedAt) + 9 * 3600_000;
+    for (let i = 0; i < 90; i++) {
+      const date = new Date(end - (89 - i) * 86400_000);
+      const key = date.toISOString().slice(0, 10);
+      let status = site.daily?.[key];
+      if (i === 89) {
+        if (!fresh && status === "up") status = undefined;
+        if (fresh && !status) status = site.status;
+      }
+      if (!["up", "down", "degraded"].includes(status)) status = "unknown";
+      const label = date.getUTCMonth() + 1 + "月" + date.getUTCDate() + "日";
+      days.push({ label, state: status === "unknown" ? "記録なし" : labels[status] });
+      bars.append(node("span", status));
+    }
+    let selected;
+    function show(index) {
+      selected?.classList.remove("selected");
+      selected = bars.children[index];
+      selected.classList.add("selected");
+      const day = days[index];
+      output.textContent = day.label + "　" + day.state;
+      slider.setAttribute("aria-valuetext", output.textContent);
+    }
+    // タッチでは range に自動でフォーカスしないブラウザもある。
+    slider.onpointerdown = () => slider.focus({ preventScroll: true });
+    slider.oninput = () => show(slider.valueAsNumber);
+    slider.onpointermove = (event) => {
+      if (event.pointerType !== "mouse" || event.buttons) return;
+      slider.value = Math.floor((90 * event.offsetX) / slider.clientWidth);
+      show(slider.valueAsNumber);
+    };
+    show(89);
+    bars.append(slider);
+    return node(
+      "div",
+      "timeline",
+      bars,
+      node(
+        "div",
+        "scale",
+        node("span", "", days[0].label),
+        output,
+        node("span", "", days[89].label),
+      ),
+    );
+  }
+
+  function pastIncidents(issues) {
+    const section = node("section", "past", node("h2", "", "過去の障害"));
+    if (!issues.length) section.append(node("p", "", "過去の障害の記録はありません。"));
+    let last;
+    for (const issue of issues.sort(
+      (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at),
+    )) {
+      const day = dayFormat.format(new Date(issue.created_at));
+      if (last !== day) section.append(node("h3", "", day));
+      last = day;
+      const dates = node("div", "dates", "解決済み　", time(issue.created_at));
+      if (issue.closed_at) dates.append(" 〜 ", time(issue.closed_at));
+      section.append(node("div", "entry", link("/incident/" + issue.number, issue.title), dates));
+    }
+    root.append(section);
+  }
+
   function overview(fresh) {
     const active = data.issues.filter((issue) => issue.kind === "status" && issue.state === "open");
     const maintenance = data.issues.filter((issue) => issue.kind === "maintenance");
-    if (fresh && !active.length && data.sites.every((site) => site.status === "up"))
-      root.append(node("article", "up", "すべて正常に稼働しています"));
+    if (fresh) {
+      const outage = data.sites.some((site) => site.status === "down");
+      const degraded = data.sites.some((site) => site.status === "degraded");
+      const status = outage ? "down" : degraded ? "degraded" : active.length ? "down" : "up";
+      const text = {
+        up: "すべて正常に稼働しています",
+        down: "障害が発生しています",
+        degraded: "一部のサービスで性能が低下しています",
+      };
+      const banner = node("article", "summary " + status, text[status]);
+      banner.setAttribute("role", "status");
+      root.append(banner);
+    }
     issueList(fresh ? "発生中の障害" : "最終確認時の障害", active);
     issueList(
       "計画メンテナンス",
       maintenance.filter((issue) => issue.state === "open"),
     );
-    root.append(chooser("現在の状況"));
-    const grid = node("section", "live-status");
+    const legend = node("div", "legend");
+    for (const state of Object.keys(labels))
+      legend.append(node("span", state, state === "unknown" ? "記録なし" : labels[state]));
+    root.append(node("div", "list-heading", node("h2", "", "過去90日間の稼働状況"), legend));
+    const list = node("section", "live-status");
     for (const site of data.sites) {
-      const card = node(
-        "article",
-        "graph link " + (fresh ? site.status : "unknown"),
-        graph(site),
-        node("h4", "", link("/history/" + site.slug, site.name)),
-        metrics(site),
+      const status = fresh ? site.status : "unknown";
+      const name = link("/history/" + site.slug, site.name);
+      name.id = "history-" + site.slug;
+      list.append(
+        node(
+          "article",
+          status,
+          node("div", "service", node("h3", "", name), node("span", "state", labels[status])),
+          timeline(site, fresh),
+        ),
       );
-      grid.append(card);
     }
-    root.append(grid);
-    issueList(
-      "過去の障害",
+    root.append(list);
+    pastIncidents(
       data.issues.filter((issue) => issue.kind === "status" && issue.state === "closed"),
     );
     issueList(
@@ -209,10 +301,9 @@
 
   function historyView(site, fresh) {
     const stats = node("dl");
-    const state = { up: "正常", degraded: "低下", down: "障害" };
     stats.append(
       node("dt", "", "状態"),
-      node("dd", "", fresh ? state[site.status] : "不明"),
+      node("dd", "", fresh ? labels[site.status] : "不明"),
       node("dt", "", "直近の記録にある応答時間"),
       node("dd", "", site.responseTime + " ms"),
     );
