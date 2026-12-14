@@ -173,15 +173,83 @@
     day: "numeric",
   });
 
-  function timeline(site, fresh) {
+  const groups = [
+    { slug: "web", name: "p5stage 本体", members: ["p5stage", "p5stage-health"] },
+    { slug: "edit", name: "エディタ・プレビュー", members: ["editor", "preview"] },
+    {
+      slug: "view",
+      name: "作品の表示・再生",
+      members: ["sketch-runner", "runner-sw", "assets", "p5js"],
+    },
+    { slug: "cast", name: "cast", members: ["cast", "cast-runner"] },
+  ];
+
+  // すべての観測が揃ったときだけ正常。欠測があっても既知の障害は隠さない。
+  function combined(states) {
+    if (states.includes("down")) return "down";
+    if (states.includes("degraded")) return "degraded";
+    return states.length && states.every((value) => value === "up") ? "up" : "unknown";
+  }
+
+  // 閲覧者が開閉した状態は再取得や詳細から戻ったときも維持する。
+  // 異常の発生と復旧で自動開閉した場合は、次の状態に持ち越さない。
+  const expanded = new Map();
+  function disclosure(slug, name, panel, status) {
+    const button = node("button", "service", node("span", "group-name", name));
+    button.id = "toggle-" + slug;
+    button.type = "button";
+    panel.id = "members-" + slug;
+    button.setAttribute("aria-controls", panel.id);
+    if (labels[status]) button.append(node("span", "state", labels[status]));
+    const auto = status === "down" || status === "degraded" || status === "alert";
+    if (expanded.get(slug)?.status !== status) expanded.delete(slug);
+    function toggle(open) {
+      panel.hidden = !open;
+      button.setAttribute("aria-expanded", String(open));
+    }
+    toggle(expanded.get(slug)?.open ?? auto);
+    button.onclick = () => {
+      toggle(panel.hidden);
+      expanded.set(slug, { status, open: !panel.hidden });
+    };
+    return button;
+  }
+
+  function member(site, status) {
+    const name = link("/history/" + site.slug, site.name);
+    name.id = "history-" + site.slug;
+    return node("div", "member " + status, name, node("span", "", labels[status]));
+  }
+
+  function externalOnly(issue) {
+    return issue.sites.length === 1 && issue.sites[0] === "github";
+  }
+
+  function externalService(site, fresh, issues) {
+    const status = fresh ? site.status : "unknown";
+    const panel = node("div", "members", member(site, status));
+    const active = issues.filter((issue) => issue.state === "open");
+    const past = issues.filter((issue) => issue.state === "closed");
+    for (const issue of active) panel.append(link("/incident/" + issue.number, issue.title));
+    if (past.length) panel.append(pastIncidents(past));
+    const warning = fresh && (status !== "up" || active.length > 0);
+    const name = warning ? "外部サービスに関するお知らせ" : "外部サービス（GitHub）";
+    const button = disclosure("external", name, panel, warning ? "alert" : null);
+    return {
+      warning,
+      section: node("section", warning ? "external alert" : "external", button, panel),
+    };
+  }
+
+  function timeline(group, fresh) {
     const bars = node("div", "days");
     const slider = node("input");
     slider.type = "range";
-    slider.id = "day-" + site.slug;
+    slider.id = "day-" + group.slug;
     slider.min = 0;
     slider.max = 89;
     slider.value = 89;
-    slider.setAttribute("aria-label", site.name + " の日別の稼働状況");
+    slider.setAttribute("aria-label", group.name + " の日別の稼働状況");
     const output = node("output");
     output.htmlFor = slider.id;
     const days = [];
@@ -190,12 +258,15 @@
     for (let i = 0; i < 90; i++) {
       const date = new Date(end - (89 - i) * 86400_000);
       const key = date.toISOString().slice(0, 10);
-      let status = site.daily?.[key];
+      const states = group.sites.map((site) => site?.daily?.[key]);
       if (i === 89) {
-        if (!fresh && status === "up") status = undefined;
-        if (fresh && !status) status = site.status;
+        // 旧形式には日別記録がない。新しい観測結果がある当日だけ現在値で補う。
+        group.sites.forEach((site, index) => {
+          if (fresh && !site?.daily) states[index] = site?.status;
+        });
+        states.push(group.status);
       }
-      if (!["up", "down", "degraded"].includes(status)) status = "unknown";
+      const status = combined(states);
       const label = date.getUTCMonth() + 1 + "月" + date.getUTCDate() + "日";
       days.push({ label, state: status === "unknown" ? "記録なし" : labels[status] });
       bars.append(node("span", status));
@@ -247,20 +318,34 @@
       if (issue.closed_at) dates.append(" 〜 ", time(issue.closed_at));
       section.append(node("div", "entry", link("/incident/" + issue.number, issue.title), dates));
     }
-    root.append(section);
+    return section;
   }
 
   function overview(fresh) {
-    const active = data.issues.filter((issue) => issue.kind === "status" && issue.state === "open");
+    const bySlug = new Map(data.sites.map((site) => [site.slug, site]));
+    const githubSite = bySlug.get("github");
+    const incidents = data.issues.filter((issue) => issue.kind === "status");
+    const internal = incidents.filter((issue) => !githubSite || !externalOnly(issue));
+    const active = internal.filter((issue) => issue.state === "open");
     const maintenance = data.issues.filter((issue) => issue.kind === "maintenance");
+    const affected = new Set(active.flatMap((issue) => issue.sites));
+    const current = (site) => {
+      if (!fresh || !site) return "unknown";
+      return site.status === "up" && affected.has(site.slug) ? "down" : site.status;
+    };
+    const rows = groups.map((group) => {
+      const sites = group.members.map((slug) => bySlug.get(slug));
+      return { ...group, sites, status: combined(sites.map(current)) };
+    });
     if (fresh) {
-      const outage = data.sites.some((site) => site.status === "down");
-      const degraded = data.sites.some((site) => site.status === "degraded");
-      const status = outage ? "down" : degraded ? "degraded" : active.length ? "down" : "up";
+      let status = combined(rows.map((row) => row.status));
+      if (active.some((issue) => !issue.sites.length) || (active.length && status === "up"))
+        status = "down";
       const text = {
-        up: "すべて正常に稼働しています",
+        up: "p5stage は正常に稼働中です",
         down: "障害が発生しています",
         degraded: "一部のサービスで性能が低下しています",
+        unknown: "一部の稼働状況を確認できません",
       };
       const banner = node("article", "summary " + status, text[status]);
       banner.setAttribute("role", "status");
@@ -271,28 +356,26 @@
       "計画メンテナンス",
       maintenance.filter((issue) => issue.state === "open"),
     );
+    const external =
+      githubSite && externalService(githubSite, fresh, incidents.filter(externalOnly));
+    if (external?.warning) root.append(external.section);
     const legend = node("div", "legend");
     for (const state of Object.keys(labels))
       legend.append(node("span", state, state === "unknown" ? "記録なし" : labels[state]));
     root.append(node("div", "list-heading", node("h2", "", "過去90日間の稼働状況"), legend));
     const list = node("section", "live-status");
-    for (const site of data.sites) {
-      const status = fresh ? site.status : "unknown";
-      const name = link("/history/" + site.slug, site.name);
-      name.id = "history-" + site.slug;
-      list.append(
-        node(
-          "article",
-          status,
-          node("div", "service", node("h3", "", name), node("span", "state", labels[status])),
-          timeline(site, fresh),
-        ),
-      );
+    for (const row of rows) {
+      const panel = node("div", "members");
+      for (const site of row.sites) {
+        if (site) panel.append(member(site, current(site)));
+        else panel.append(node("p", "", "監視結果の一部を取得できません。"));
+      }
+      const button = disclosure(row.slug, row.name, panel, row.status);
+      list.append(node("article", row.status, node("h3", "", button), timeline(row, fresh), panel));
     }
     root.append(list);
-    pastIncidents(
-      data.issues.filter((issue) => issue.kind === "status" && issue.state === "closed"),
-    );
+    if (external && !external.warning) root.append(external.section);
+    root.append(pastIncidents(internal.filter((issue) => issue.state === "closed")));
     issueList(
       "過去の計画メンテナンス",
       maintenance.filter((issue) => issue.state === "closed"),
