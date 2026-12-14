@@ -84,7 +84,8 @@ test("トップ・履歴・障害詳細は静的ファイルだけを取得し�
     sample(now, [{ ...issue, state: "closed", closed_at: iso(now) }]),
   );
   await page.getByText("2026/12/13 08:55 JST", { exact: true }).first().waitFor();
-  assert.equal(await page.locator(".live-status article").count(), summary.length);
+  assert.equal(await page.locator(".live-status article").count(), 4);
+  await page.getByRole("button", { name: /作品の表示・再生/ }).click();
   await page.locator('a[href="/history/assets"]').click();
   await page.waitForURL("**/history/assets");
   await page.getByText("24h", { exact: true }).click();
@@ -104,6 +105,7 @@ test("3分ごとに JSON だけを再取得し、障害と復旧を反映する"
   mock.data = sample(now + 3 * minute, [issue]);
   await page.clock.fastForward(3 * minute);
   await page.locator(".down-active").waitFor();
+  assert.equal(await page.locator('a[href="/history/assets"]').isVisible(), true);
   assert.equal(await page.locator("main > article.up").count(), 0);
   mock.data = sample(now + 6 * minute);
   await page.clock.fastForward(3 * minute);
@@ -135,7 +137,7 @@ test("取得できなくなっても前回の履歴は残す", async (t) => {
   mock.data = null;
   await page.clock.fastForward(3 * minute);
   await unknown(page);
-  assert.equal(await page.locator(".live-status article").count(), summary.length);
+  assert.equal(await page.locator(".live-status article").count(), 4);
 });
 test("直接開いた記録の本文は文字として表示する", async (t) => {
   const { page } = await load(
@@ -183,7 +185,7 @@ test("古い配信結果で確認時刻を巻き戻さず、履歴で状態を�
 
 test("90日間の記録を日本時間で読み、未観測日は正常にしない", async (t) => {
   const data = sample();
-  data.sites[0].daily = { "2026-12-12": "down", "2026-12-13": "up" };
+  data.sites[0].daily = { "2026-12-11": "up", "2026-12-12": "down", "2026-12-13": "up" };
   const { page } = await load(t, data);
   const row = page.locator(".live-status article").first();
   const bars = row.locator(".days > span");
@@ -211,7 +213,7 @@ test("90日間の記録を日本時間で読み、未観測日は正常にしな
 test("全体と各行に状態を表示し、古い正常値を残さない", async (t) => {
   const data = sample(now - 14 * minute);
   data.sites[0].status = "degraded";
-  data.sites[1].status = "down";
+  data.sites[2].status = "down";
   const { page } = await load(t, data);
   assert.match(await page.locator(".summary").innerText(), /障害/);
   const states = page.locator(".live-status .state");
@@ -226,7 +228,7 @@ test("同じ日本時間の日付に発生した障害をまとめる", async (t
   const closed = { ...issue, state: "closed", closed_at: iso(now) };
   const { page } = await load(t, sample(now, [closed, { ...closed, number: 43 }]));
   assert.deepEqual(await page.locator(".past h3").allInnerTexts(), ["2026年12月13日"]);
-  assert.equal(await page.locator(".past a").count(), 2);
+  assert.equal(await page.locator("main > .past a").count(), 2);
 });
 
 test("日別バーをタップすると、選んだ日付と状態が読める", async (t) => {
@@ -236,4 +238,75 @@ test("日別バーをタップすると、選んだ日付と状態が読める",
   await page.touchscreen.tap(last.x + last.width / 2, last.y + last.height / 2);
   assert.equal(await row.locator("output").isVisible(), true);
   assert.match(await row.locator("output").innerText(), /12月13日.*正常/);
+});
+
+test("4機能だけを並べ、全監視先を展開でき、再取得しても開いた内訳を保つ", async (t) => {
+  const { page, mock } = await load(t);
+  const names = page.locator(".live-status .group-name");
+  assert.deepEqual(await names.allInnerTexts(), [
+    "p5stage 本体",
+    "エディタ・プレビュー",
+    "作品の表示・再生",
+    "cast",
+  ]);
+  assert.equal(await page.getByRole("slider").count(), 4);
+  const links = page.locator('a[href^="/history/"]:visible');
+  assert.equal(await links.count(), 0);
+  for (const button of await page.getByRole("button").all()) await button.click();
+  assert.deepEqual(
+    (await links.evaluateAll((nodes) => nodes.map((a) => a.pathname))).sort(),
+    summary.map((site) => "/history/" + site.slug).sort(),
+  );
+  mock.data = sample(now + 3 * minute);
+  await page.clock.fastForward(3 * minute);
+  await page.getByText("2026/12/13 08:58 JST", { exact: true }).waitFor();
+  assert.equal(await links.count(), summary.length);
+});
+
+test("画像配信の障害は作品の行だけを開き、復旧時に自動で閉じる", async (t) => {
+  const data = sample();
+  data.sites.find((s) => s.slug === "assets").status = "down";
+  const { page, mock } = await load(t, data);
+  assert.deepEqual(await page.locator(".live-status .state").allInnerTexts(), [
+    "正常",
+    "正常",
+    "障害",
+    "正常",
+  ]);
+  assert.equal(await page.locator('button[aria-expanded="true"]').count(), 1);
+  assert.equal(await page.locator('a[href="/history/assets"]').isVisible(), true);
+  mock.data = sample(now + 3 * minute);
+  await page.clock.fastForward(3 * minute);
+  await page.locator(".summary.up").waitFor();
+  assert.equal(await page.locator('button[aria-expanded="true"]').count(), 0);
+});
+
+test("GitHub だけの低下は外部の注意に分け、対象のない障害は全体に残す", async (t) => {
+  const external = { ...issue, sites: ["github"], title: "GitHub has degraded performance" };
+  const data = sample(now, [external]);
+  data.sites.find((s) => s.slug === "github").status = "degraded";
+  const { page, mock } = await load(t, data);
+  assert.match(await page.locator(".summary.up").innerText(), /p5stage/);
+  assert.equal(await page.locator('.external a[href="/history/github"]').isVisible(), true);
+  assert.equal(await page.locator('.external a[href="/incident/42"]').isVisible(), true);
+  assert.equal(await page.locator(".live-status article.up").count(), 4);
+  mock.data = sample(now + 3 * minute, [{ ...issue, sites: [] }]);
+  await page.clock.fastForward(3 * minute);
+  await page.locator(".summary.down").waitFor();
+  assert.equal(await page.locator(".down-active").isVisible(), true);
+});
+
+test("GitHub 単独の過去の障害は外部サービスにまとめ、複数対象は本体側に残す", async (t) => {
+  const closed = { ...issue, state: "closed", closed_at: iso(now) };
+  const { page } = await load(
+    t,
+    sample(now, [
+      { ...closed, sites: ["github"] },
+      { ...closed, number: 43, sites: ["assets", "github"] },
+    ]),
+  );
+  assert.equal(await page.locator("main > .past a").count(), 1);
+  assert.equal(await page.locator('.past a[href="/incident/43"]').isVisible(), true);
+  await page.locator(".external button").click();
+  assert.equal(await page.locator('.external a[href="/incident/42"]').isVisible(), true);
 });
