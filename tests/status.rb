@@ -40,6 +40,7 @@ class SnapshotTest < Minitest::Test
     assert_equal 1, data["issues"].size
     assert_equal "確認中", data["issues"].first["comments"].first["body"]
     assert_equal ["p5stage"], data["issues"].first["sites"]
+    assert_equal "down", data["sites"].first["daily"]["2026-12-13"]
     @calls.clear
     assert_equal data, build([@issue], data)
     assert_equal 2, @calls.size
@@ -60,5 +61,27 @@ class SnapshotTest < Minitest::Test
     assert_raises(RuntimeError) { build }
     @at = "invalid"
     assert_raises(ArgumentError) { build }
+  end
+end
+
+class DailyHistoryTest < Minitest::Test
+  def test_days_in_japan_keep_the_worst_observation_and_expire
+    days = { "2026-09-15"=>"down", "2026-09-16"=>"up", "2026-12-13"=>"degraded" }
+    at = Time.iso8601("2026-12-13T15:00:00Z")
+    result = Snapshot.daily(at, "up", days, [])
+    assert_equal({ "2026-09-16"=>"up", "2026-12-13"=>"degraded", "2026-12-14"=>"up" }, result)
+    assert_equal "down", Snapshot.daily(at, "down", result, [])["2026-12-14"]
+    result["2026-12-14"] = "degraded"
+    assert_equal "degraded", Snapshot.daily(at, "up", result, [])["2026-12-14"]
+  end
+
+  def test_incidents_fill_only_affected_days_and_exclude_midnight_end
+    at = Time.iso8601("2026-12-14T03:00:00Z")
+    issue = { "created_at"=>"2026-12-11T14:50:00Z", "closed_at"=>"2026-12-12T15:00:00Z",
+              "title"=>"⚠️ GitHub has degraded performance" }
+    days = Snapshot.daily(at, "up", {}, [issue])
+    assert_equal({ "2026-12-11"=>"degraded", "2026-12-12"=>"degraded", "2026-12-14"=>"up" }, days)
+    outage = issue.merge("title"=>"停止", "closed_at"=>nil)
+    assert_equal "down", Snapshot.daily(at, "up", {}, [outage, issue])["2026-12-14"]
   end
 end

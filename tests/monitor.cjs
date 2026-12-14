@@ -32,7 +32,11 @@ function sample(at = now, issues = []) {
   };
 }
 async function load(t, data = sample(), path = "/") {
-  const page = await browser.newPage({ viewport: { width: 375, height: 812 }, timezoneId: "UTC" });
+  const page = await browser.newPage({
+    viewport: { width: 375, height: 812 },
+    timezoneId: "UTC",
+    hasTouch: true,
+  });
   page.setDefaultTimeout(3000);
   const mock = { data, requests: [], unexpected: [], errors: [] };
   t.after(async () => {
@@ -81,9 +85,10 @@ test("トップ・履歴・障害詳細は静的ファイルだけを取得し�
   );
   await page.getByText("2026/12/13 08:55 JST", { exact: true }).first().waitFor();
   assert.equal(await page.locator(".live-status article").count(), summary.length);
-  await page.getByText("24h", { exact: true }).click();
   await page.locator('a[href="/history/assets"]').click();
   await page.waitForURL("**/history/assets");
+  await page.getByText("24h", { exact: true }).click();
+  assert.match(await page.locator(".trend").getAttribute("src"), /response-time-day.png/);
   await page.getByText("123 ms", { exact: true }).waitFor();
   await page.locator('a[href="/incident/42"]').click();
   await page.getByText("確認しました", { exact: true }).waitFor();
@@ -174,4 +179,61 @@ test("古い配信結果で確認時刻を巻き戻さず、履歴で状態を�
   await unknown(page);
   assert.equal(await page.locator(".monitor time").getAttribute("datetime"), iso(now));
   await page.getByText("不明", { exact: true }).waitFor();
+});
+
+test("90日間の記録を日本時間で読み、未観測日は正常にしない", async (t) => {
+  const data = sample();
+  data.sites[0].daily = { "2026-12-12": "down", "2026-12-13": "up" };
+  const { page } = await load(t, data);
+  const row = page.locator(".live-status article").first();
+  const bars = row.locator(".days > span");
+  assert.equal(await bars.count(), 90);
+  assert.equal(await bars.nth(87).getAttribute("class"), "unknown");
+  assert.equal(await bars.nth(88).getAttribute("class"), "down");
+  assert.equal(await row.locator(".days > .up.selected").count(), 1);
+  await row.getByRole("slider").press("ArrowLeft");
+  assert.match(await row.locator("output").innerText(), /12月12日.*障害/);
+  assert.equal(await row.locator(".days > .down.selected").count(), 1);
+  await row.getByRole("slider").press("Home");
+  assert.match(await row.locator("output").innerText(), /記録なし/);
+  for (const width of [320, 375, 1280]) {
+    await page.setViewportSize({ width, height: 820 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const next = await page.locator(".live-status article").nth(1).boundingBox();
+    const first = await row.boundingBox();
+    assert.ok(next.y >= first.y + first.height - 1);
+    const target = await bars.nth(88).boundingBox();
+    await page.mouse.click(target.x + target.width / 2, target.y + target.height / 2);
+    assert.equal(await row.getByRole("slider").inputValue(), "88");
+  }
+});
+
+test("全体と各行に状態を表示し、古い正常値を残さない", async (t) => {
+  const data = sample(now - 14 * minute);
+  data.sites[0].status = "degraded";
+  data.sites[1].status = "down";
+  const { page } = await load(t, data);
+  assert.match(await page.locator(".summary").innerText(), /障害/);
+  const states = page.locator(".live-status .state");
+  assert.deepEqual((await states.allInnerTexts()).slice(0, 3), ["低下", "障害", "正常"]);
+  await page.clock.fastForward(minute);
+  await unknown(page);
+  assert.ok((await states.allInnerTexts()).every((label) => label === "不明"));
+  assert.equal(await page.locator(".days .up").count(), 0);
+});
+
+test("同じ日本時間の日付に発生した障害をまとめる", async (t) => {
+  const closed = { ...issue, state: "closed", closed_at: iso(now) };
+  const { page } = await load(t, sample(now, [closed, { ...closed, number: 43 }]));
+  assert.deepEqual(await page.locator(".past h3").allInnerTexts(), ["2026年12月13日"]);
+  assert.equal(await page.locator(".past a").count(), 2);
+});
+
+test("日別バーをタップすると、選んだ日付と状態が読める", async (t) => {
+  const { page } = await load(t);
+  const row = page.locator(".live-status article").first();
+  const last = await row.locator(".days > span").last().boundingBox();
+  await page.touchscreen.tap(last.x + last.width / 2, last.y + last.height / 2);
+  assert.equal(await row.locator("output").isVisible(), true);
+  assert.match(await row.locator("output").innerText(), /12月13日.*正常/);
 });
