@@ -668,8 +668,8 @@ footer a:hover {
   position: relative;
   display: grid;
   place-items: center;
-  width: var(--control);
-  height: var(--control);
+  width: 24px;
+  height: 24px;
 }
 
 .scheme input {
@@ -683,8 +683,8 @@ footer a:hover {
 }
 
 .scheme svg {
-  width: 18px;
-  height: 18px;
+  width: 14px;
+  height: 14px;
   fill: none;
   stroke: currentColor;
   stroke-width: 2;
