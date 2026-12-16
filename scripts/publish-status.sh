@@ -7,6 +7,10 @@ git -C "$dir" remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
 if git -C "$dir" ls-remote --exit-code origin refs/heads/status-data >/dev/null; then
   git -C "$dir" fetch -q --depth=1 origin refs/heads/status-data
   git -C "$dir" switch -q -C status-data FETCH_HEAD
+  # 旧形式からの移行時だけ履歴を取得する。以降は前回の JSON だけで更新できる。
+  if ! grep -q '"monitoringGaps":' "$dir/status.json" && [[ $(git -C "$dir" rev-parse --is-shallow-repository) == true ]]; then
+    git -C "$dir" fetch -q --unshallow origin refs/heads/status-data
+  fi
 else
   code=$?
   if [ "$code" != 2 ]; then exit "$code"; fi

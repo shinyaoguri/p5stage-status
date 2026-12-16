@@ -12,7 +12,7 @@ class SnapshotTest < Minitest::Test
   end
 
   def build(issues = [], previous = {})
-    Snapshot.generate(@at, @summary, previous) do |path|
+    Snapshot.generate(@at, @summary, previous, published_at: Time.iso8601(@at)) do |path|
       @calls << path
       if path == "issues/3/comments"
         [{"body"=>"確認中", "created_at"=>@at, "user"=>{"login"=>"bot"}}]
@@ -83,5 +83,59 @@ class DailyHistoryTest < Minitest::Test
     assert_equal({ "2026-12-11"=>"degraded", "2026-12-12"=>"degraded", "2026-12-14"=>"up" }, days)
     outage = issue.merge("title"=>"停止", "closed_at"=>nil)
     assert_equal "down", Snapshot.daily(at, "up", {}, [outage, issue])["2026-12-14"]
+  end
+end
+
+class MonitoringGapsTest < Minitest::Test
+  def snapshot(checked, previous = {}, published = checked)
+    summary = JSON.parse(File.read("history/summary.json"))
+    Snapshot.generate(checked, summary, previous, published_at: Time.iso8601(published)) { [] }
+  end
+
+  def test_first_observation_and_unchanged_or_delayed_results
+    start = "2026-12-15T11:34:29Z"
+    initial = snapshot(start)
+    assert_equal [], initial.fetch("monitoringGaps")
+    assert_equal initial, snapshot(start, initial, "2026-12-15T11:49:28Z")
+    stale = snapshot(start, initial, "2026-12-15T11:49:29Z")
+    assert_equal [{"start"=>"2026-12-15T11:49:29Z", "end"=>nil}], stale["monitoringGaps"]
+    # 古い確認結果が途中で遅れて届いても、新鮮な結果が出るまで同じ空白。
+    late = snapshot("2026-12-15T12:52:59Z", stale, "2026-12-15T16:48:36Z")
+    assert_equal stale["monitoringGaps"], late["monitoringGaps"]
+    restored = snapshot("2026-12-15T16:48:53Z", late, "2026-12-15T16:51:55Z")
+    assert_equal [{"start"=>"2026-12-15T11:49:29Z", "end"=>"2026-12-15T16:51:55Z"}],
+                 restored["monitoringGaps"]
+    assert_equal restored, snapshot("2026-12-15T16:48:53Z", restored, "2026-12-15T16:55:00Z")
+    assert_raises(RuntimeError) { snapshot(start, restored) }
+  end
+
+  def test_only_nonempty_intervals_are_saved_when_publishing_within_the_same_second
+    initial = snapshot("2026-12-15T11:00:00Z")
+    result = snapshot("2026-12-15T11:12:00Z", initial, "2026-12-15T11:15:00.500Z")
+    assert_empty result.fetch("monitoringGaps")
+  end
+
+  def test_history_replay_and_next_publication
+    history = [
+      ["2026-12-15T11:37:30Z", "2026-12-15T11:34:29Z"],
+      ["2026-12-15T16:48:36Z", "2026-12-15T12:52:59Z"],
+      ["2026-12-15T16:51:55Z", "2026-12-15T16:48:53Z"]
+    ].map { |published, checked| "#{Time.iso8601(published).to_i} chore(status): 監視結果を公開する #{checked} [skip ci]" }
+    gaps = Snapshot.replay(history)
+    previous = { "checkedAt"=>"2026-12-15T16:48:53Z", "monitoringGaps"=>gaps }
+    result = snapshot("2026-12-15T17:12:00Z", previous, "2026-12-15T17:15:00Z")
+    assert_equal [
+      {"start"=>"2026-12-15T11:49:29Z", "end"=>"2026-12-15T16:51:55Z"},
+      {"start"=>"2026-12-15T17:03:53Z", "end"=>"2026-12-15T17:15:00Z"}
+    ], result.fetch("monitoringGaps")
+  end
+
+  def test_expire_only_gaps_that_end_before_or_at_jst_midnight
+    now = "2026-12-13T15:00:00Z"
+    previous = { "checkedAt"=>now, "monitoringGaps"=>[
+      {"start"=>"2026-09-15T12:00:00Z", "end"=>"2026-09-15T15:00:00Z"},
+      {"start"=>"2026-09-15T23:00:00Z", "end"=>"2026-09-16T00:00:00Z"}
+    ] }
+    assert_equal [previous["monitoringGaps"].last], snapshot(now, previous)["monitoringGaps"]
   end
 end
