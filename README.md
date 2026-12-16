@@ -13,6 +13,8 @@
 フッターの明暗は左から「端末に従う」（既定）、「ライト」、「ダーク」。
 本体とは別に、このブラウザの `status.p5stage.org` に選択を保存する。
 保存できない場合も、ページを開いている間は切り替えられる。
+タブの判子もページの明暗に合わせて `assets/favicon-light.svg` と `assets/favicon.svg` を切り替える。
+ヘッダーと JavaScript 無効時のタブには、配色に応じて色が変わる `assets/logo-mark.svg` を使う。
 
 ## HTTP で確認する範囲
 
