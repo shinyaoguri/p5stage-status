@@ -328,7 +328,42 @@ async function checkScheme(page, choice, scheme) {
     colors,
     scheme === "light" ? ["light", "#f6f6f1", "#0b0b0c"] : ["dark", "#0b0b0c", "#f2f2ee"],
   );
+  // 端末の変更通知は CSS の反映より遅れて届く場合がある。
+  const href = scheme === "light" ? "/favicon-light.svg" : "/favicon.svg";
+  await page.locator(`link[rel="icon"][href="${href}"]`).waitFor({ state: "attached" });
 }
+
+test("タブの判子は明暗どちらでもヘッダーと形が同じで、地色が主色に一致する", async (t) => {
+  const { page } = await load(t);
+  for (const [choice, scheme] of [["ダーク", "dark"], ["ライト", "light"]]) {
+    await page.getByRole("radio", { name: choice }).click();
+    await checkScheme(page, choice, scheme);
+    const result = await page.evaluate(async () => {
+      const icon = new Image();
+      icon.src = document.querySelector('link[rel="icon"]').href;
+      const logo = document.querySelector("nav .logo img");
+      await Promise.all([icon.decode(), logo.decode()]);
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 32;
+      const ctx = canvas.getContext("2d");
+      function pixels(image) {
+        ctx.clearRect(0, 0, 32, 32);
+        ctx.drawImage(image, 0, 0, 32, 32);
+        return ctx.getImageData(0, 0, 32, 32).data;
+      }
+      const tile = pixels(icon);
+      const header = pixels(logo);
+      ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
+      ctx.fillRect(0, 0, 1, 1);
+      const accent = ctx.getImageData(0, 0, 1, 1).data;
+      return {
+        same: tile.every((value, i) => value === header[i]),
+        accent: accent.every((value, i) => value === tile[i]),
+      };
+    });
+    assert.deepEqual(result, { same: true, accent: true });
+  }
+});
 
 // 手動のライトと端末追従のライトは別の CSS 規則なので、状態色も含めて照合する。
 function palette(page) {
@@ -358,6 +393,9 @@ test("明暗は端末に追従し、手動選択を定期更新・再読み込�
   await checkScheme(page, "ダーク", "dark");
   await page.emulateMedia({ colorScheme: "dark" });
   await checkScheme(page, "ダーク", "dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await checkScheme(page, "ダーク", "dark");
+  await page.emulateMedia({ colorScheme: "dark" });
   await page.getByRole("radio", { name: "ダーク" }).press("ArrowLeft");
   await checkScheme(page, "ライト", "light");
   assert.deepEqual(await palette(page), systemLight);
