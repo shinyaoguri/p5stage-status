@@ -10,6 +10,10 @@
 組み方は [`assets/p5stage-theme.css`](assets/p5stage-theme.css) にある。値を変えるときは p5stage 側が先。
 書体 (M PLUS U / M PLUS 1 Code) は [`scripts/vendor-fonts.sh`](scripts/vendor-fonts.sh) で `assets/fonts/` へ写す (版は p5stage に合わせる)。
 
+フッターの明暗は左から「端末に従う」（既定）、「ライト」、「ダーク」。
+本体とは別に、このブラウザの `status.p5stage.org` に選択を保存する。
+保存できない場合も、ページを開いている間は切り替えられる。
+
 ## HTTP で確認する範囲
 
 本体と依存の確認に加え、エディタ、実行用の `/runner/` と Service Worker、作品別と cast 用の実行ホスト、
