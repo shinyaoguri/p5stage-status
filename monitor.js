@@ -57,6 +57,18 @@
     return (
       validDate(value?.checkedAt) &&
       Date.parse(value.checkedAt) <= Date.now() &&
+      (value.monitoringGaps === undefined ||
+        (Array.isArray(value.monitoringGaps) &&
+          value.monitoringGaps.every(
+            (gap, index, all) =>
+              validDate(gap?.start) &&
+              (index === 0 || Date.parse(all[index - 1].end) <= Date.parse(gap.start)) &&
+              (gap.end === null
+                ? index === all.length - 1 &&
+                  Date.parse(gap.start) <= Date.parse(value.checkedAt) + expiry &&
+                  Date.parse(value.checkedAt) + expiry <= Date.now()
+                : validDate(gap.end) && Date.parse(gap.end) > Date.parse(gap.start)),
+          ))) &&
       Array.isArray(value.sites) &&
       value.sites.length > 0 &&
       value.sites.every(
@@ -90,9 +102,10 @@
   function header(title, fresh) {
     const notice = node("div", "monitor");
     notice.setAttribute("role", "status");
+    if (fresh) notice.append(node("span", "monitor-current", "監視結果は最新"));
     if (data) notice.append("最終確認 ", time(data.checkedAt));
     if (!fresh) {
-      const reason = failed ? "監視結果を取得できないため" : "最後の監視から15分以上経過したため";
+      const reason = failed ? "監視結果を取得できないため" : "監視結果の更新が遅れているため";
       notice.append(node("strong", "", reason + "、現在の稼働状況は不明です。"));
     }
     const head = node("header", "", node("h1", "", title));
@@ -241,7 +254,63 @@
     };
   }
 
-  function timeline(group, fresh) {
+  const dayMs = 86400_000;
+  const jst = 9 * 3600_000;
+
+  // 公開済みの空白に、時計が期限を越えてから次の公開までの区間を加える。
+  // 取得に失敗しただけでは、ほかの閲覧者にも影響があるとは判断できない。
+  function monitoringGaps(fresh, today) {
+    const cutoff = today - 89 * dayMs - jst;
+    const gaps = (data.monitoringGaps ?? []).filter(
+      (gap) => !gap.end || Date.parse(gap.end) > cutoff,
+    );
+    if (!fresh && !failed && gaps.at(-1)?.end !== null) {
+      gaps.push({ start: new Date(Date.parse(data.checkedAt) + expiry).toISOString(), end: null });
+    }
+    return gaps;
+  }
+
+  function monitoringHistory(gaps) {
+    const panel = node("div", "gap-history");
+    const list = node("ul");
+    for (const gap of [...gaps].reverse()) {
+      list.append(node("li", "", time(gap.start), " 〜 ", gap.end ? time(gap.end) : "継続中"));
+    }
+    panel.append(
+      node(
+        "p",
+        "",
+        "最終確認から15分以上経ち、新しい監視結果を確認できなかった時間です。この間のサービスの稼働状況は不明です。",
+      ),
+      list,
+    );
+    const ongoing = gaps.at(-1).end === null;
+    const button = disclosure("monitoring", "監視の空白", panel, ongoing ? "alert" : null);
+    button.append(
+      node("span", "gap-count", ongoing ? "継続中" : "過去90日間 · " + gaps.length + "件"),
+    );
+    return node("section", "monitoring", button, panel);
+  }
+
+  // [開始, 終了) を日本時間の暦日ごとに切り分ける。深夜0時終了なら前日だけ。
+  function dailyGaps(gaps, today) {
+    const result = new Map();
+    const clock = (ms) => new Date(ms).toISOString().slice(11, 16);
+    for (const gap of gaps) {
+      const start = Date.parse(gap.start) + jst;
+      const end = gap.end ? Date.parse(gap.end) + jst : Infinity;
+      const first = Math.max(Math.floor(start / dayMs) * dayMs, today - 89 * dayMs);
+      for (let day = first; day <= today && day < end; day += dayMs) {
+        const from = clock(Math.max(day, start));
+        const to = !gap.end && day === today ? "継続中" : end >= day + dayMs ? "24:00" : clock(end);
+        if (!result.has(day)) result.set(day, []);
+        result.get(day).push(from + "〜" + to);
+      }
+    }
+    return result;
+  }
+
+  function timeline(group, fresh, today, gaps) {
     const bars = node("div", "days");
     const slider = node("input");
     slider.type = "range";
@@ -253,13 +322,12 @@
     const output = node("output");
     output.htmlFor = slider.id;
     const days = [];
-    // 端末のタイムゾーンにかかわらず、最終確認日の日本時間を右端にする。
-    const end = Date.parse(data.checkedAt) + 9 * 3600_000;
+    const checkedDay = new Date(Date.parse(data.checkedAt) + jst).toISOString().slice(0, 10);
     for (let i = 0; i < 90; i++) {
-      const date = new Date(end - (89 - i) * 86400_000);
+      const date = new Date(today - (89 - i) * dayMs);
       const key = date.toISOString().slice(0, 10);
       const states = group.sites.map((site) => site?.daily?.[key]);
-      if (i === 89) {
+      if (key === checkedDay) {
         // 旧形式には日別記録がない。新しい観測結果がある当日だけ現在値で補う。
         group.sites.forEach((site, index) => {
           if (fresh && !site?.daily) states[index] = site?.status;
@@ -268,8 +336,16 @@
       }
       const status = combined(states);
       const label = date.getUTCMonth() + 1 + "月" + date.getUTCDate() + "日";
-      days.push({ label, state: status === "unknown" ? "記録なし" : labels[status] });
-      bars.append(node("span", status));
+      const ranges = gaps.get(date.getTime());
+      let state = status === "unknown" ? "記録なし" : labels[status];
+      let style = status;
+      if (ranges) {
+        const incident = status === "down" || status === "degraded";
+        style = incident ? status + " gap" : "gap";
+        state = (incident ? state + "・" : "") + "監視の空白 " + ranges.join("、");
+      }
+      days.push({ label, state });
+      bars.append(node("span", style));
     }
     let selected;
     function show(index) {
@@ -359,9 +435,13 @@
     const external =
       githubSite && externalService(githubSite, fresh, incidents.filter(externalOnly));
     if (external?.warning) root.append(external.section);
+    const today = Math.floor((Date.now() + jst) / dayMs) * dayMs;
+    const gaps = monitoringGaps(fresh, today);
+    const ranges = dailyGaps(gaps, today);
     const legend = node("div", "legend");
     for (const state of Object.keys(labels))
       legend.append(node("span", state, state === "unknown" ? "記録なし" : labels[state]));
+    if (ranges.size) legend.append(node("span", "gap", "監視の空白"));
     root.append(node("div", "list-heading", node("h2", "", "過去90日間の稼働状況"), legend));
     const list = node("section", "live-status");
     for (const row of rows) {
@@ -371,9 +451,18 @@
         else panel.append(node("p", "", "監視結果の一部を取得できません。"));
       }
       const button = disclosure(row.slug, row.name, panel, row.status);
-      list.append(node("article", row.status, node("h3", "", button), timeline(row, fresh), panel));
+      list.append(
+        node(
+          "article",
+          row.status,
+          node("h3", "", button),
+          timeline(row, fresh, today, ranges),
+          panel,
+        ),
+      );
     }
     root.append(list);
+    if (gaps.length) root.append(monitoringHistory(gaps));
     if (external && !external.warning) root.append(external.section);
     root.append(pastIncidents(internal.filter((issue) => issue.state === "closed")));
     issueList(
