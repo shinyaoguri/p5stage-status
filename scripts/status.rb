@@ -65,9 +65,37 @@ module Snapshot
     days
   end
 
-  def generate(checked_at, summary, previous, &api)
+  # 確認から15分で表示が「不明」になる。古い結果の再公開は復旧に数えない。
+  EXPIRY = 15 * 60
+
+  def record_gap(gaps, previous_check, checked, published)
+    start = (previous_check || checked) + EXPIRY
+    fresh = checked + EXPIRY > published
+    if gaps.empty? || gaps.last["end"]
+      return if published < start || (published == start && fresh)
+      gaps << { "start"=>start.utc.iso8601, "end"=>nil }
+    end
+    gaps.last["end"] = published.utc.iso8601 if fresh
+  end
+
+  # 初回のみ、公開コミットの日時と件名にある最終確認時刻から復元する。
+  def replay(history)
+    gaps = []
+    previous = nil
+    history.each do |line|
+      match = line.match(/^(\d+) chore\(status\): 監視結果を公開する (\S+)/)
+      next unless match
+      checked = Time.iso8601(match[2])
+      record_gap(gaps, previous, checked, Time.at(match[1].to_i))
+      previous = checked
+    end
+    gaps
+  end
+
+  def generate(checked_at, summary, previous, published_at: nil, &api)
     time = Time.iso8601(checked_at)
-    raise "Refusing an older result" if previous["checkedAt"] && Time.iso8601(previous["checkedAt"]) > time
+    last_check = previous["checkedAt"] && Time.iso8601(previous["checkedAt"])
+    raise "Refusing an older result" if last_check && last_check > time
     slugs = YAML.safe_load(File.read(".upptimerc.yml")).fetch("sites").map { |site| site.fetch("slug") }
     raise "Missing sites" if slugs.empty? || slugs.sort != summary.map { |s| s.fetch("slug") }.sort
     sites = summary.map do |row|
@@ -94,13 +122,25 @@ module Snapshot
       incidents = issues.select { |item| item["kind"] == "status" && item["sites"].include?(slug) }
       site["daily"] = daily(time, site.fetch("status"), prior.fetch(slug, {}), incidents)
     end
-    { "checkedAt"=>time.utc.iso8601, "sites"=>sites, "issues"=>issues }
+    published_at = Time.at((published_at || Time.now).to_i)
+    gaps = previous.fetch("monitoringGaps", []).map(&:dup)
+    record_gap(gaps, last_check, time, published_at)
+    first = published_at.getlocal("+09:00").to_date - 89
+    cutoff = Time.iso8601("#{first}T00:00:00+09:00")
+    gaps.reject! { |gap| gap["end"] && Time.iso8601(gap["end"]) <= cutoff }
+    { "checkedAt"=>time.utc.iso8601, "sites"=>sites, "issues"=>issues, "monitoringGaps"=>gaps }
   end
 end
 
 if __FILE__ == $PROGRAM_NAME
   path = ARGV.fetch(0)
   previous = File.exist?(path) ? JSON.parse(File.read(path)) : {}
+  if previous["checkedAt"] && !previous.key?("monitoringGaps")
+    dir = File.dirname(path)
+    log, status = Open3.capture2("git", "-C", dir, "log", "--reverse", "--format=%ct %s", "--", "status.json")
+    raise "Failed to read status history" unless status.success?
+    previous["monitoringGaps"] = Snapshot.replay(log.each_line)
+  end
   summary = JSON.parse(File.read("history/summary.json"))
   data = Snapshot.generate(ENV.fetch("CHECKED_AT"), summary, previous, &Snapshot.method(:github))
   File.write(path, JSON.generate(data) + "\n")

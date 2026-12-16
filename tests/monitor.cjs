@@ -411,3 +411,85 @@ test("フッターの明暗切り替えは本体と同じ24px角に14pxのアイ
     }
   }
 });
+
+test("監視の空白は日本時間で日を分け、サービス障害を残して時間帯を読める", async (t) => {
+  const data = sample();
+  for (const site of data.sites) {
+    site.daily = { "2026-12-11": "up", "2026-12-12": "up", "2026-12-13": "up" };
+  }
+  data.sites[0].daily["2026-12-12"] = "down";
+  data.sites[2].daily["2026-12-12"] = "degraded";
+  data.monitoringGaps = [
+    { start: "2026-12-11T14:10:00Z", end: "2026-12-11T15:00:00Z" },
+    { start: "2026-12-12T14:30:00Z", end: "2026-12-12T15:45:00Z" },
+    { start: "2026-12-12T16:00:00Z", end: "2026-12-12T16:30:00Z" },
+  ];
+  const { page } = await load(t, data);
+  await page.locator(".summary.up").waitFor();
+  assert.match(await page.locator(".monitor").innerText(), /監視結果は最新/);
+  assert.equal(await page.locator(".live-status .days .gap").count(), 12);
+  assert.equal(await page.locator(".days .down.gap").count(), 1);
+  assert.equal(await page.locator(".days .degraded.gap").count(), 1);
+  assert.equal(await page.locator(".days .up.gap").count(), 0);
+  const slider = page.getByRole("slider").first();
+  await slider.press("ArrowLeft");
+  assert.match(
+    await slider.getAttribute("aria-valuetext"),
+    /12月12日.*障害.*監視の空白.*23:30.*24:00/,
+  );
+  await slider.press("ArrowRight");
+  assert.match(await slider.getAttribute("aria-valuetext"), /00:00.*00:45.*01:00.*01:30/);
+  await page.getByRole("button", { name: /監視の空白/ }).click();
+  assert.equal(await page.locator(".monitoring li:visible").count(), 3);
+  assert.match(
+    await page.locator(".monitoring").innerText(),
+    /2026\/12\/12 23:30 JST.*2026\/12\/13 00:45 JST/,
+  );
+  assert.equal(await page.locator(".past .entry").count(), 0);
+});
+
+test("監視の空白は期限切れから表示し、古い配信が来ても復旧まで継続する", async (t) => {
+  const start = iso(now + minute);
+  const { page, mock } = await load(t, sample(now - 14 * minute));
+  await page.locator(".summary.up").waitFor();
+  await page.clock.fastForward(minute);
+  await unknown(page);
+  assert.match(await page.locator(".monitor").innerText(), /監視結果の更新が遅れ/);
+  assert.equal(await page.locator(".days .gap").count(), 4);
+  assert.match(await page.locator(".monitoring").innerText(), /08:56 JST.*継続中/);
+  mock.data = { ...sample(now - 13 * minute), monitoringGaps: [{ start, end: null }] };
+  await page.clock.fastForward(2 * minute);
+  await page.getByText("2026/12/13 08:42 JST", { exact: true }).waitFor();
+  assert.equal(await page.locator(".monitoring li").count(), 1);
+  mock.data = {
+    ...sample(now + 6 * minute),
+    monitoringGaps: [{ start, end: iso(now + 6 * minute) }],
+  };
+  await page.clock.fastForward(3 * minute);
+  await page.locator(".summary.up").waitFor();
+  assert.equal(await page.locator(".days .gap").count(), 4);
+  assert.doesNotMatch(await page.locator(".monitoring").textContent(), /継続中/);
+});
+
+test("取得失敗だけで監視の空白を作らず、不正な時間帯では正常を表示しない", async (t) => {
+  const { page, mock } = await load(t);
+  await page.locator(".summary.up").waitFor();
+  mock.data = null;
+  await page.clock.fastForward(3 * minute);
+  await unknown(page);
+  assert.match(await page.locator(".monitor").innerText(), /監視結果を取得できない/);
+  assert.equal(await page.locator(".days .gap").count(), 0);
+  const invalid = { ...sample(), monitoringGaps: [{ start: iso(now), end: iso(now - minute) }] };
+  const other = await load(t, invalid);
+  await unknown(other.page);
+});
+
+test("更新が翌日まで途絶えても日本時間の当日まで空白を表示する", async (t) => {
+  const { page } = await load(t, sample(Date.parse("2026-12-12T14:30:00Z")));
+  await unknown(page);
+  assert.equal(await page.locator(".days .gap").count(), 8);
+  const slider = page.getByRole("slider").first();
+  assert.match(await slider.getAttribute("aria-valuetext"), /12月13日.*00:00〜継続中/);
+  await slider.press("ArrowLeft");
+  assert.match(await slider.getAttribute("aria-valuetext"), /12月12日.*23:45〜24:00/);
+});
