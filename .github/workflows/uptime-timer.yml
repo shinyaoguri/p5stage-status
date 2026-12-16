@@ -8,6 +8,8 @@ on:
       - assets/index.html
       - assets/404.html
       - assets/monitor.js
+      - assets/color-scheme.js
+      - assets/p5stage-tokens.css
       - assets/p5stage-theme.css
       - scripts/uptime-timer.mjs
       - scripts/http-check.mjs
