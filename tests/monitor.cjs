@@ -310,3 +310,84 @@ test("GitHub 単独の過去の障害は外部サービスにまとめ、複数�
   await page.locator(".external button").click();
   assert.equal(await page.locator('.external a[href="/incident/42"]').isVisible(), true);
 });
+
+async function checkScheme(page, choice, scheme) {
+  const group = page.getByRole("radiogroup", { name: "明暗" });
+  const selected = group.getByRole("radio", { checked: true });
+  assert.equal(await selected.count(), 1);
+  assert.ok(await group.getByRole("radio", { name: choice }).isChecked());
+  const colors = await page.evaluate(() => {
+    const css = getComputedStyle(document.documentElement);
+    return [
+      css.colorScheme,
+      css.getPropertyValue("--bg").trim(),
+      css.getPropertyValue("--fg").trim(),
+    ];
+  });
+  assert.deepEqual(
+    colors,
+    scheme === "light" ? ["light", "#f6f6f1", "#0b0b0c"] : ["dark", "#0b0b0c", "#f2f2ee"],
+  );
+}
+
+// 手動のライトと端末追従のライトは別の CSS 規則なので、状態色も含めて照合する。
+function palette(page) {
+  return page.evaluate(() => {
+    const css = getComputedStyle(document.documentElement);
+    return Object.fromEntries(
+      [...css].filter((key) => key.startsWith("--")).map((key) => [key, css.getPropertyValue(key)]),
+    );
+  });
+}
+
+test("明暗は端末に追従し、手動選択を定期更新・再読み込み・履歴の直リンクでも保つ", async (t) => {
+  const { page, mock } = await load(t);
+  await page.locator(".summary.up").waitFor();
+  await page.emulateMedia({ colorScheme: "light" });
+  await checkScheme(page, "端末に従う", "light");
+  const systemLight = await palette(page);
+  await page.getByRole("radio", { name: "ダーク" }).tap();
+  await checkScheme(page, "ダーク", "dark");
+  mock.data = sample(now + 3 * minute, [issue]);
+  await page.clock.fastForward(3 * minute);
+  await page.locator(".down-active").waitFor();
+  await checkScheme(page, "ダーク", "dark");
+  await page.reload();
+  await checkScheme(page, "ダーク", "dark");
+  await page.goto(site + "/history/assets");
+  await checkScheme(page, "ダーク", "dark");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await checkScheme(page, "ダーク", "dark");
+  await page.getByRole("radio", { name: "ダーク" }).press("ArrowLeft");
+  await checkScheme(page, "ライト", "light");
+  assert.deepEqual(await palette(page), systemLight);
+  await page.goto(site + "/incident/42");
+  await checkScheme(page, "ライト", "light");
+  await page.getByRole("radio", { name: "端末に従う" }).click();
+  await checkScheme(page, "端末に従う", "dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await checkScheme(page, "端末に従う", "light");
+  await page.reload();
+  await checkScheme(page, "端末に従う", "light");
+});
+
+test("明暗の保存値が不正でも、保存が禁止されても監視結果を読める", async (t) => {
+  const { page } = await load(t);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.evaluate(() => localStorage.setItem("p5stage:color-scheme", "invalid"));
+  await page.reload();
+  await page.locator(".summary.up").waitFor();
+  await checkScheme(page, "端末に従う", "dark");
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "localStorage", {
+      get() {
+        throw new DOMException("Blocked", "SecurityError");
+      },
+    });
+  });
+  await page.reload();
+  await page.locator(".summary.up").waitFor();
+  await checkScheme(page, "端末に従う", "dark");
+  await page.getByRole("radio", { name: "ライト" }).click();
+  await checkScheme(page, "ライト", "light");
+});

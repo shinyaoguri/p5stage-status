@@ -73,9 +73,26 @@
   --submit-button-color: var(--on-accent);
 }
 
-/* 明 (紙)。端末が明るい配色のとき (p5stage の既定「端末に従う」と同じ) */
+/* 明 (紙)。手動選択と端末に従う場合の値を揃える (本体の ADR 0070) */
+:root[data-scheme="light"] {
+  color-scheme: light;
+
+  --bg: #f6f6f1;
+  --fg: #0b0b0c;
+  --muted: #5a5a55;
+  --surface: #ebebe5;
+  --rule: #d4d4ce;
+  --accent: #00756a;
+  --on-accent: #ffffff;
+  --danger: #b93226;
+  --ok: #21753a;
+  --warn: #9a4a00;
+
+  --graph-opacity: 0.35;
+}
+
 @media (prefers-color-scheme: light) {
-  :root {
+  :root:not([data-scheme="dark"]) {
     color-scheme: light;
 
     --bg: #f6f6f1;
