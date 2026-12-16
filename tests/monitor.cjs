@@ -391,3 +391,23 @@ test("明暗の保存値が不正でも、保存が禁止されても監視結�
   await page.getByRole("radio", { name: "ライト" }).click();
   await checkScheme(page, "ライト", "light");
 });
+
+test("フッターの明暗切り替えは本体と同じ24px角に14pxのアイコンを収める", async (t) => {
+  const { page } = await load(t);
+  const group = page.getByRole("radiogroup", { name: "明暗" });
+  for (const width of [320, 1000]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const [selector, size] of [
+      ["input", 24],
+      ["svg", 14],
+    ]) {
+      const sizes = await group.locator(selector).evaluateAll((elements) =>
+        elements.map((element) => {
+          const box = element.getBoundingClientRect();
+          return [box.width, box.height];
+        }),
+      );
+      assert.deepEqual(sizes, Array(3).fill([size, size]));
+    }
+  }
+});
