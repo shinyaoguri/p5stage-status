@@ -158,6 +158,13 @@ main > header .lead {
   font-size: var(--text-meta);
 }
 
+.monitor-current {
+  display: inline-block;
+  margin-right: calc(2 * var(--unit));
+  color: var(--ok);
+  font-weight: 600;
+}
+
 .monitor time {
   margin-left: var(--unit);
   color: var(--fg);
@@ -522,6 +529,44 @@ main > header.overview {
   display: none;
 }
 
+/* 空白には横縞を重ね、同じ日に確認した障害・低下の色は残す。 */
+.gap:not(.down, .degraded) {
+  --status: var(--muted);
+}
+.days .gap,
+.legend .gap::before {
+  background-image: repeating-linear-gradient(0deg, transparent 0 4px, var(--bg) 4px 6px);
+}
+.timeline:has(.gap.selected):is(:hover, :focus-within) .scale span,
+.timeline:has(.gap.selected):is(:hover, :focus-within) .scale::before,
+.timeline:has(.gap.selected):is(:hover, :focus-within) .scale::after {
+  display: none;
+}
+.monitoring {
+  margin-top: calc(2 * var(--unit));
+  border-block: var(--stroke-rule) solid var(--rule);
+}
+.monitoring .service {
+  font-size: 0.875rem;
+}
+.gap-count,
+.gap-history {
+  color: var(--muted);
+  font-size: var(--text-meta);
+}
+.gap-history p {
+  margin: 0;
+}
+.gap-history ul {
+  padding: 0;
+  list-style: none;
+  color: var(--fg);
+  font-family: var(--code-font-family);
+}
+.gap-history time {
+  white-space: nowrap;
+}
+
 /* 障害は発生日ごとにまとめる */
 .past h3 {
   border-bottom: 1px solid var(--rule);
@@ -779,6 +824,9 @@ main {
   }
   form.r label {
     padding-inline: 8px;
+  }
+  .monitor-current {
+    display: block;
   }
   .monitor time {
     margin-left: 0;
