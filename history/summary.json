@@ -188,20 +188,20 @@
     "url": "https://www.githubstatus.com/api/v2/status.json",
     "icon": "https://icons.duckduckgo.com/ip3/www.githubstatus.com.ico",
     "slug": "github",
-    "status": "degraded",
-    "uptime": "99.91%",
-    "uptimeDay": "99.99%",
-    "uptimeWeek": "99.84%",
-    "uptimeMonth": "99.91%",
-    "uptimeYear": "99.91%",
-    "time": 80,
-    "timeDay": 44,
-    "timeWeek": 78,
-    "timeMonth": 80,
-    "timeYear": 80,
+    "status": "up",
+    "uptime": "99.89%",
+    "uptimeDay": "99.78%",
+    "uptimeWeek": "99.81%",
+    "uptimeMonth": "99.89%",
+    "uptimeYear": "99.89%",
+    "time": 82,
+    "timeDay": 53,
+    "timeWeek": 80,
+    "timeMonth": 82,
+    "timeYear": 82,
     "dailyMinutesDown": {
       "2026-12-13": 16,
-      "2026-12-19": 0
+      "2026-12-19": 3
     }
   }
 ]
