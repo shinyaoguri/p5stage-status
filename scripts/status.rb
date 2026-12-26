@@ -57,10 +57,25 @@ module Snapshot
     record.call(today, state)
     # 監視の合間に復旧した障害も反映する。終了時刻は区間に含めない。
     incidents.each do |issue|
-      start = Time.iso8601(issue.fetch("created_at")).getlocal("+09:00").to_date
-      finish = issue["closed_at"] ? (Time.iso8601(issue["closed_at"]) - 0.001).getlocal("+09:00").to_date : today
       impact = issue["title"].include?("has degraded performance") ? "degraded" : "down"
-      [start, first].max.upto([finish, today].min) { |date| record.call(date, impact) }
+      dates(issue, first, today) { |date| record.call(date, impact) }
+    end
+    days
+  end
+
+  # 障害の期間に重なる日本時間の日。
+  def dates(issue, first, today, &block)
+    start = Time.iso8601(issue.fetch("created_at")).getlocal("+09:00").to_date
+    finish = issue["closed_at"] ? (Time.iso8601(issue["closed_at"]) - 0.001).getlocal("+09:00").to_date : today
+    [start, first].max.upto([finish, today].min, &block)
+  end
+
+  # 誤報の期間の日を正常に戻す。同じ日の本物の障害は、この後に daily が Issue から記録し直す。
+  def forgive(days, alarms, time)
+    today = time.getlocal("+09:00").to_date
+    days = days.dup
+    alarms.each do |issue|
+      dates(issue, today - 89, today) { |date| days[date.iso8601] = "up" if days.key?(date.iso8601) }
     end
     days
   end
@@ -116,11 +131,14 @@ module Snapshot
       end
     end
     issues.uniq! { |item| item["number"] }
+    alarms = api.call("issues?state=closed&labels=false-alarm").reject { |item| item["pull_request"] }
     prior = previous.fetch("sites", []).to_h { |site| [site["slug"], site.fetch("daily", {})] }
     sites.each do |site|
       slug = site.fetch("slug")
       incidents = issues.select { |item| item["kind"] == "status" && item["sites"].include?(slug) }
-      site["daily"] = daily(time, site.fetch("status"), prior.fetch(slug, {}), incidents)
+      mine = alarms.select { |item| item.fetch("labels").any? { |label| label.fetch("name") == slug } }
+      past = forgive(prior.fetch(slug, {}), mine, time)
+      site["daily"] = daily(time, site.fetch("status"), past, incidents)
     end
     published_at = Time.at((published_at || Time.now).to_i)
     gaps = previous.fetch("monitoringGaps", []).map(&:dup)

@@ -32,7 +32,7 @@ class SnapshotTest < Minitest::Test
     assert_equal @summary.size, data["sites"].length
     assert_equal current, data["sites"].first["status"]
     assert_equal @summary.first["uptimeWeek"], data["sites"].first["uptimeWeek"]
-    assert_equal 2, @calls.size
+    assert_equal 3, @calls.size
   end
 
   def test_issue_comments_only_when_changed
@@ -43,10 +43,28 @@ class SnapshotTest < Minitest::Test
     assert_equal "down", data["sites"].first["daily"]["2026-12-13"]
     @calls.clear
     assert_equal data, build([@issue], data)
-    assert_equal 2, @calls.size
+    assert_equal 3, @calls.size
     @issue["updated_at"] = "2026-12-13T03:01:00Z"
     build([@issue],data)
-    assert_equal 5, @calls.size
+    assert_equal 7, @calls.size
+  end
+
+  def test_false_alarm_restores_days_but_keeps_real_incidents
+    @at = "2026-12-13T03:00:00Z"
+    alarm = @issue.merge("number"=>4, "state"=>"closed", "comments"=>0,
+                         "created_at"=>"2026-12-10T03:00:00Z", "closed_at"=>"2026-12-12T03:00:00Z",
+                         "labels"=>[{"name"=>"false-alarm"}, {"name"=>"p5stage"}])
+    real = @issue.merge("state"=>"closed", "comments"=>0,
+                        "created_at"=>"2026-12-11T01:00:00Z", "closed_at"=>"2026-12-11T02:00:00Z")
+    days = %w[2026-12-09 2026-12-10 2026-12-11 2026-12-12].to_h { |day| [day, "down"] }
+    previous = { "sites"=>[{ "slug"=>"p5stage", "daily"=>days }, { "slug"=>"editor", "daily"=>days }] }
+    data = Snapshot.generate(@at, @summary, previous, published_at: Time.iso8601(@at)) do |path|
+      { "status"=>[real], "false-alarm"=>[alarm] }.fetch(path[/labels=(.+)/, 1], [])
+    end
+    daily = data["sites"].to_h { |site| [site["slug"], site["daily"]] }
+    assert_equal %w[down up down up], daily["p5stage"].values_at(*days.keys)
+    assert_equal days, daily["editor"].slice(*days.keys)
+    assert_equal [3], data["issues"].map { |item| item["number"] }
   end
 
   def test_maintenance
