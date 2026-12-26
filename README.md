@@ -27,6 +27,18 @@ p5.js の版は p5stage の `packages/shared/package.json` の更新に合わせ
 Base64 デコードし、その SHA-256 をキーに `p5stage-assets/blobs/<sha256>` に `image/png` として置いた。
 アプリケーションの利用者や作品のデータは作らない。設定と画像の整合性は `ruby tests/endpoints.rb` で確認する。
 
+## 監視の設定を変える
+
+監視先の URL や判定の文字列は、今の本番に無いものへ変えると障害の誤報になる。p5stage の main に無いものへ変えると、
+p5stage のすべての PR の CI が落ちる。[Monitor config](.github/workflows/monitor-config.yml) が PR で両方に当てる。
+変える順番は p5stage の [operations.md](https://github.com/shinyaoguri/p5stage/blob/main/docs/operations.md#外形監視と食い違う変更をする-1302--adr-0050)
+にある。逆向きに、p5stage の変更がここの設定と食い違わないかは p5stage の CI が見る。
+
+- `.upptimerc.yml` を変えたブランチを push すると、マージの前でも、Setup CI がその設定で監視を 1 回動かす。誤った設定なら
+  そこで障害の Issue が立つので、push の前に手元で `ruby scripts/check-live.rb` を実行して今の本番に当てる。
+- Setup CI はそのブランチの `README.md`・`api/`・`graphs/`・`history/` に記録をコミットする。マージの前に master の内容へ
+  戻し、差分を設定だけにする。
+
 ## 監視の起動
 
 [Uptime timer](.github/workflows/uptime-timer.yml) が GitHub Environment の

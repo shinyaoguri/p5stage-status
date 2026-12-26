@@ -1,0 +1,53 @@
+# 監視の設定を変える PR で、今の本番と p5stage の main の両方に当てる (shinyaoguri/p5stage#1302)。
+# 逆向き (p5stage の変更が今の設定と食い違わないか) は p5stage の CI が見る。
+name: Monitor config
+
+on:
+  pull_request:
+    paths:
+      - .upptimerc.yml
+      - scripts/http-check.mjs
+      - scripts/check-live.rb
+      - tests/check-live.rb
+      - .github/workflows/monitor-config.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: monitor-config-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  production:
+    name: 今の本番で正常と判定される
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: ruby tests/check-live.rb
+      - run: ruby scripts/check-live.rb
+      - if: ${{ !cancelled() }}
+        run: node scripts/http-check.mjs
+
+  main:
+    name: p5stage の main で正常と判定される
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: status
+          persist-credentials: false
+      # uses: ./ は作業場所の根から探すので、p5stage を根に置き直す
+      - run: mv status "$RUNNER_TEMP/status"
+      - uses: actions/checkout@v6
+        with:
+          repository: shinyaoguri/p5stage
+          persist-credentials: false
+      - uses: ./.github/actions/setup-playwright
+      - run: npx playwright test e2e/monitoring.spec.ts --project chromium --trace off
+        env:
+          P5STAGE_STATUS_DIR: ${{ runner.temp }}/status
