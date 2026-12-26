@@ -3,11 +3,13 @@ owner: shinyaoguri
 repo: p5stage-status
 
 sites:
+  # 判定の文字列は、見た目を変えても残るものを選ぶ。トップは検索エンジン向けの正規 URL で見分ける。
+  # p5stage 側で目印が消えると、開けていても障害と記録される (#48)
   - name: p5stage
     slug: p5stage
     url: https://p5stage.org/
     expectedStatusCodes: [200]
-    __dangerous__body_down_if_text_missing: 'id="hero-stage"'
+    __dangerous__body_down_if_text_missing: 'rel="canonical" href="https://p5stage.org/"'
   # D1・R2・Durable Object まで確かめる。1 つでも落ちると 503 を返す
   # 名前の日本語は識別子から落ちるので、履歴の置き場を slug で分ける
   - name: p5stage (依存の確認)

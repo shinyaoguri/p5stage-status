@@ -17,7 +17,7 @@ class EndpointsTest < Minitest::Test
   def test_home_requires_the_real_page
     home = @by_slug.fetch("p5stage")
     assert_equal [200], home["expectedStatusCodes"]
-    assert_equal 'id="hero-stage"', home["__dangerous__body_down_if_text_missing"]
+    assert_equal %Q(rel="canonical" href="#{home.fetch("url")}"), home["__dangerous__body_down_if_text_missing"]
   end
 
   def test_runner_must_match_its_parent
