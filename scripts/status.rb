@@ -18,17 +18,9 @@ module Snapshot
   def issue(item, kind, slugs, cached)
     record = item.slice("number", "title", "state", "created_at", "updated_at", "closed_at")
     record["kind"] = kind
-    record["sites"] = item.fetch("labels").map { |label| label.fetch("name") } & slugs
+    record["sites"] = label_names(item) & slugs
     body = item["body"].to_s
-    if kind == "maintenance"
-      %w[start end].each do |key|
-        text = body[/^#{key}:\s*([^\s]+)/, 1]
-        record[key] = Time.iso8601(text).utc.iso8601 if text && text.match?(/\A\d{4}-/)
-      rescue ArgumentError
-        # 不正な予定日時でも他の障害記録は配信する。
-        next
-      end
-    end
+    record.merge!(period(body)) if kind == "maintenance"
     record["body"] = body.gsub(/<!--.*?-->/m, "").strip
     record["comments"] =
       if item.fetch("comments").zero?
@@ -42,6 +34,54 @@ module Snapshot
         end
       end
     record
+  end
+
+  # 本文の start: と end: に書いた期間。
+  def period(body)
+    %w[start end].each_with_object({}) do |key, times|
+      text = body.to_s[/^#{key}:\s*([^\s]+)/, 1]
+      times[key] = Time.iso8601(text).utc.iso8601 if text && text.match?(/\A\d{4}-/)
+    rescue ArgumentError
+      # 不正な日時でも他の障害記録は配信する。
+      next
+    end
+  end
+
+  # 外部の CDN は、監視を動かすランナーのアクセス元だけを断ることがある (#59)。Upptime の再試行は同じランナーから
+  # なので避けられない。ここに挙げた監視先は、次の実行 (別のランナー) でも失敗したときだけ障害とする。
+  RECHECK = %w[p5js].freeze
+  # Upptime が監視先を確かめるワークフロー。同時には 1 本しか動かない。
+  CHECKS = %w[uptime response-time setup].freeze
+  DAY = 24 * 60 * 60
+
+  # 失敗した実行が 1 回以下の障害。Issue は実行の途中で開閉されるので、開いてから閉じるまでに終わった実行の数が
+  # 失敗した回数になる。実行の履歴はいずれ消えるので、直近 1 日に始まった障害だけを数える。
+  def unconfirmed(issues, time)
+    recent = issues.select do |item|
+      (label_names(item) & RECHECK).any? && Time.iso8601(item.fetch("created_at")) > time - DAY
+    end
+    return [] if recent.empty?
+    since = (time - DAY - 60 * 60).utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+    finished = CHECKS.flat_map do |name|
+      yield("actions/workflows/#{name}.yml/runs?branch=master&status=success&created=%3E%3D#{since}")
+        .flat_map { |page| page.fetch("workflow_runs") }
+    end
+    finished.map! { |run| Time.iso8601(run.fetch("updated_at")) }
+    recent.select do |item|
+      span = Time.iso8601(item.fetch("created_at"))..(item["closed_at"] && Time.iso8601(item["closed_at"]))
+      finished.count { |at| span.cover?(at) } <= 1
+    end
+  end
+
+  def label_names(item) = item.fetch("labels").map { |label| label.fetch("name") }
+
+  # 誤報として記録から外す。失敗しても監視結果の公開は止めず、次の公開で再び試す。
+  def dismiss(item)
+    labels = label_names(item) - ["status"] | ["false-alarm"]
+    url = "repos/#{ENV.fetch('GITHUB_REPOSITORY')}/issues/#{item.fetch('number')}/labels"
+    _, status = Open3.capture2("gh", "api", "--method", "PUT", url, "--input", "-",
+                               stdin_data: JSON.generate("labels"=>labels))
+    puts status.success? ? "Dismissed ##{item['number']}" : "::warning::##{item['number']} を誤報に替えられませんでした"
   end
 
   # 日本時間の暦日ごとに最も悪い観測結果を残す。観測がない日は補完しない。
@@ -70,11 +110,13 @@ module Snapshot
     [start, first].max.upto([finish, today].min, &block)
   end
 
-  # 誤報の期間の日を正常に戻す。同じ日の本物の障害は、この後に daily が Issue から記録し直す。
+  # 誤報の期間の日を正常に戻す。期間は本文に書いてあればそれを、無ければ Issue の開閉を使う。同じ日の本物の障害は、この後に daily が Issue から記録し直す。
   def forgive(days, alarms, time)
     today = time.getlocal("+09:00").to_date
     days = days.dup
     alarms.each do |issue|
+      span = period(issue["body"])
+      issue = issue.merge("created_at"=>span["start"], "closed_at"=>span["end"]) if span.size == 2
       dates(issue, today - 89, today) { |date| days[date.iso8601] = "up" if days.key?(date.iso8601) }
     end
     days
@@ -107,12 +149,19 @@ module Snapshot
     gaps
   end
 
-  def generate(checked_at, summary, previous, published_at: nil, &api)
+  def generate(checked_at, summary, previous, published_at: nil, dismiss: nil, &api)
     time = Time.iso8601(checked_at)
     last_check = previous["checkedAt"] && Time.iso8601(previous["checkedAt"])
     raise "Refusing an older result" if last_check && last_check > time
     slugs = YAML.safe_load(File.read(".upptimerc.yml")).fetch("sites").map { |site| site.fetch("slug") }
     raise "Missing sites" if slugs.empty? || slugs.sort != summary.map { |s| s.fetch("slug") }.sort
+    found = %w[status maintenance].to_h do |kind|
+      [kind, api.call("issues?state=all&labels=#{kind}").reject { |item| item["pull_request"] }]
+    end
+    pending = unconfirmed(found["status"], time, &api)
+    found["status"] -= pending
+    pending.each { |item| dismiss&.call(item) if item["closed_at"] }
+    waiting = pending.reject { |item| item["closed_at"] }.flat_map { |item| label_names(item) }
     sites = summary.map do |row|
       slug = row.fetch("slug")
       raise "Invalid slug" unless slug.match?(/\A[a-z0-9-]+\z/)
@@ -120,15 +169,14 @@ module Snapshot
       latest = YAML.safe_load(File.read("history/#{slug}.yml"), permitted_classes: [Time])
       state = latest.fetch("status")
       raise "Invalid state for #{slug}" unless %w[up down degraded].include?(state)
+      state = "up" if waiting.include?(slug)
       metrics = row.select { |key, _| key.match?(/\A(time|uptime)(Day|Week|Month|Year)?\z/) }
       row.slice("name","slug").merge(metrics, "status"=>state, "responseTime"=>latest.fetch("responseTime"))
     end
 
     saved = previous.fetch("issues", []).to_h { |record| [record["number"], record] }
-    issues = %w[status maintenance].flat_map do |kind|
-      api.call("issues?state=all&labels=#{kind}").reject { |item| item["pull_request"] }.map do |item|
-        issue(item, kind, slugs, saved[item["number"]], &api)
-      end
+    issues = found.flat_map do |kind, items|
+      items.map { |item| issue(item, kind, slugs, saved[item["number"]], &api) }
     end
     issues.uniq! { |item| item["number"] }
     alarms = api.call("issues?state=closed&labels=false-alarm").reject { |item| item["pull_request"] }
@@ -136,7 +184,7 @@ module Snapshot
     sites.each do |site|
       slug = site.fetch("slug")
       incidents = issues.select { |item| item["kind"] == "status" && item["sites"].include?(slug) }
-      mine = alarms.select { |item| item.fetch("labels").any? { |label| label.fetch("name") == slug } }
+      mine = alarms.select { |item| label_names(item).include?(slug) }
       past = forgive(prior.fetch(slug, {}), mine, time)
       site["daily"] = daily(time, site.fetch("status"), past, incidents)
     end
@@ -160,7 +208,8 @@ if __FILE__ == $PROGRAM_NAME
     previous["monitoringGaps"] = Snapshot.replay(log.each_line)
   end
   summary = JSON.parse(File.read("history/summary.json"))
-  data = Snapshot.generate(ENV.fetch("CHECKED_AT"), summary, previous, &Snapshot.method(:github))
+  data = Snapshot.generate(ENV.fetch("CHECKED_AT"), summary, previous,
+                           dismiss: Snapshot.method(:dismiss), &Snapshot.method(:github))
   File.write(path, JSON.generate(data) + "\n")
   puts "Snapshot #{data['checkedAt']} (#{data['sites'].size} sites, #{data['issues'].size} records)"
 end
