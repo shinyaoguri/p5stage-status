@@ -1,4 +1,6 @@
 require "minitest/autorun"
+require "tmpdir"
+require "fileutils"
 require_relative "../scripts/status"
 
 class SnapshotTest < Minitest::Test
@@ -67,6 +69,14 @@ class SnapshotTest < Minitest::Test
     assert_equal [3], data["issues"].map { |item| item["number"] }
   end
 
+  # Issue が残っていない誤報は、本文に期間を書いた Issue で取り消す。
+  def test_false_alarm_can_state_its_period
+    alarm = @issue.merge("state"=>"closed", "created_at"=>@at, "closed_at"=>@at,
+                         "body"=>"start: 2026-12-10T03:00:00Z\nend: 2026-12-11T03:00:00Z\n\n詳細")
+    days = %w[2026-12-09 2026-12-10 2026-12-11 2026-12-12 2026-12-13].to_h { |day| [day, "down"] }
+    assert_equal %w[down up up down down], Snapshot.forgive(days, [alarm], Time.iso8601(@at)).values
+  end
+
   def test_maintenance
     issue = @issue.merge("body"=>"<!--\nstart: 2026-12-14T01:00:00Z\nend: 2026-12-14T02:00:00Z\n-->\n予定","comments"=>0)
     record = Snapshot.issue(issue,"maintenance",[],nil)
@@ -79,6 +89,72 @@ class SnapshotTest < Minitest::Test
     assert_raises(RuntimeError) { build }
     @at = "invalid"
     assert_raises(ArgumentError) { build }
+  end
+end
+
+# 監視は 12:00 から 4 分ごと。Issue は実行の途中で開閉され、実行はその 15 秒後に終わる。
+class RecheckTest < Minitest::Test
+  def at(minute, second = 0) = Time.utc(2026, 12, 28, 12, minute, second).iso8601
+
+  def snapshot(slug, minute, failed:, state: "up", previous: {})
+    issue = { "number"=>58, "title"=>"🛑 #{slug} is down", "state"=>failed.end ? "closed" : "open",
+              "created_at"=>at(failed.begin), "closed_at"=>failed.end && at(failed.end),
+              "updated_at"=>at(failed.begin), "comments"=>0, "body"=>"",
+              "labels"=>[{ "name"=>"status" }, { "name"=>slug }] }
+    runs = 0.step(minute, 4).map { |start| { "updated_at"=>at(start, 15) } }
+    @dismissed = []
+    @calls = []
+    Dir.mktmpdir do |dir|
+      FileUtils.cp_r([".upptimerc.yml", "history"], dir)
+      File.write("#{dir}/history/#{slug}.yml", "status: #{state}\nresponseTime: 23\n")
+      Dir.chdir(dir) do
+        summary = JSON.parse(File.read("history/summary.json"))
+        data = Snapshot.generate(at(minute, 15), summary, previous, published_at: Time.iso8601(at(minute + 3)),
+                                 dismiss: ->(item) { @dismissed << item["number"] }) do |path|
+          @calls << path
+          if path.include?("labels=status") then [issue]
+          elsif path.include?("uptime.yml/runs") then [{ "workflow_runs"=>runs }]
+          elsif path.include?("/runs") then [{ "workflow_runs"=>[] }]
+          else []
+          end
+        end
+        site = data["sites"].find { |item| item["slug"] == slug }
+        return [data, [site["status"], site["daily"]["2026-12-28"], data["issues"].map { |item| item["number"] }]]
+      end
+    end
+  end
+
+  def test_cdn_failure_in_a_single_run_is_never_recorded
+    first, shown = snapshot("p5js", 4, failed: 4.., state: "down")
+    assert_equal ["up", "up", []], shown
+    assert_empty @dismissed
+    _, shown = snapshot("p5js", 8, failed: 4..8, previous: first)
+    assert_equal ["up", "up", []], shown
+    assert_equal [58], @dismissed
+  end
+
+  def test_cdn_failure_in_two_runs_is_an_incident_from_the_first_failure
+    first, = snapshot("p5js", 4, failed: 4.., state: "down")
+    second, shown = snapshot("p5js", 8, failed: 4.., state: "down", previous: first)
+    assert_equal ["down", "down", [58]], shown
+    assert_equal at(4), second["issues"].first["created_at"]
+    _, shown = snapshot("p5js", 12, failed: 4..12, previous: second)
+    assert_equal ["up", "down", [58]], shown
+    assert_empty @dismissed
+  end
+
+  # 実行の履歴が消えた後に、古い障害を誤報に替えない。
+  def test_old_incidents_are_kept
+    old = { "created_at"=>"2026-12-27T12:00:00Z", "closed_at"=>"2026-12-27T12:04:00Z", "labels"=>[{ "name"=>"p5js" }] }
+    assert_empty Snapshot.unconfirmed([old], Time.iso8601(at(1))) { flunk }
+  end
+
+  def test_other_sites_are_recorded_at_the_first_failure
+    _, shown = snapshot("sketch-runner", 4, failed: 4.., state: "down")
+    assert_equal ["down", "down", [58]], shown
+    snapshot("sketch-runner", 8, failed: 4..8)
+    assert_empty @dismissed
+    refute(@calls.any? { |path| path.include?("/runs") })
   end
 end
 
