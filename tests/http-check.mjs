@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { promisify } from "node:util";
 import { inspect, report } from "../scripts/http-check.mjs";
 
 const web = "https://p5stage.org";
@@ -124,4 +126,17 @@ test("curl の応答は画像のバイト列と確認画面のヘッダーを保
   assert.equal(response.status, 403);
   assert.equal(response.headers.get("cf-mitigated"), "challenge");
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
+});
+
+test("エディタの JavaScript が 4 MB を超えても、最後まで受け取る", async () => {
+  const { curlGet } = await import("../scripts/http-check.mjs");
+  const size = 6 * 1024 * 1024;
+  const run = (_binary, _args, options) =>
+    promisify(execFile)(
+      process.execPath,
+      ["-e", `process.stderr.write("200\\n{}"); process.stdout.write("x".repeat(${size}))`],
+      options,
+    );
+  const response = await curlGet(js, {}, run);
+  assert.equal((await response.arrayBuffer()).byteLength, size);
 });
