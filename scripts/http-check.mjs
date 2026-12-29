@@ -31,7 +31,8 @@ export async function curlGet(url, { signal }, run = promisify(execFile)) {
       "--url",
       url,
     ],
-    { encoding: "buffer", maxBuffer: 4 * 1024 * 1024, signal },
+    // エディタの JavaScript は 4 MB を超える。足りないと、開けているのに失敗と判定する
+    { encoding: "buffer", maxBuffer: 32 * 1024 * 1024, signal },
   );
   const [code, ...lines] = stderr.toString().split("\n");
   const headers = new Headers();
