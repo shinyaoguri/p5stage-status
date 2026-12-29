@@ -48,10 +48,11 @@ sites:
     url: https://cdn.jsdelivr.net/npm/p5@2.4.0/lib/p5.min.js
     expectedStatusCodes: [200]
     __dangerous__body_down_if_text_missing: 'p5.js v2.4.0'
+  # 本番で Cast を出していない間は、案内のページを 403 で返す (shinyaoguri/p5stage#1168)。どちらも正常で、目印は同じ
   - name: cast
     slug: cast
     url: https://cast.p5stage.org/
-    expectedStatusCodes: [200]
+    expectedStatusCodes: [200, 403]
     __dangerous__body_down_if_text_missing: 'id="cast-home"'
   - name: cast の実行環境
     slug: cast-runner
